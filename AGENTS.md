@@ -1,34 +1,17 @@
 # AGENTS.md
 
-This guide is for AI coding agents working **on** the apigent repository (formerly gurl). If you want to **use** apigent, run `apigent docs` instead.
-
-apigent is a Go CLI: a terminal library of named HTTP requests, run against environments and collections, that AI agents can drive (`--agent`, `apigent mcp`) without seeing secrets. Module: `github.com/bsreeram08/apigent`. CLI framework: `urfave/cli/v3`. Storage: goleveldb plus optional `.apigent/` (or legacy `.gurl/`) project files.
+This guide is for AI coding agents working **on** the apigent repository (formerly gurl). To **use** apigent, run `apigent docs`.
 
 Read [CONTEXT.md](CONTEXT.md) first. It defines the terms used everywhere: saved request, placeholder, scope, variable origin, request resolution, resolution problem, alias, dry run, persist. Use those words, not "template" or "substitution".
 
 ## Commands
 
 ```bash
-go build -o apigent ./cmd/apigent
-go test ./...
 go test -race ./internal/<pkg>/...      # on every package you touched
-go vet ./...
 APIGENT_DB_PATH=/tmp/v.db APIGENT_COOKIE_DB_PATH=/tmp/vc.db ./apigent ...   # manual runs without touching real data
 ```
 
-## Layout
-
-| Path | Owns |
-|------|------|
-| `cmd/apigent/main.go` | `newApp`: the command tree; agent-mode detection (`agentapigent`, `agentgurl`) |
-| `internal/brand/` | The product name and every legacy (`gurl`) fallback: env vars, data/config/plugin dirs, project dir, binary names |
-| `internal/cli/commands/` | One file per command; `agent.go` (JSON / no-input / reveal rules); `docs.go`, `docs_sections.go` (`apigent docs`); `mcp.go` (MCP server) |
-| `internal/resolve/` | Request resolution, the only place placeholders are filled |
-| `internal/redact/` | Masking rules for everything printed or stored |
-| `internal/runner/` | Runs, chains, collection and data-driven runs, execution records, exit codes |
-| `internal/storage/` (+ `memstore/`) | `storage.DB` interface, LevelDB and project file stores, in-memory fake |
-| `internal/env/` | `env.Store` interface, environments, secrets, aliases, persist; `NewMemoryStore()` fake |
-| `docs/` | Hugo site. Don't edit it as a side effect of code changes unless asked |
+Don't edit the Hugo site in `docs/` as a side effect of code changes unless asked.
 
 ## Invariants
 
@@ -43,12 +26,10 @@ APIGENT_DB_PATH=/tmp/v.db APIGENT_COOKIE_DB_PATH=/tmp/vc.db ./apigent ...   # ma
 
 ## Adding a command
 
-1. Create `internal/cli/commands/<name>.go` with a `func <Name>Command(db storage.DB, ...) *cli.Command` constructor. Give it `Usage`, `ArgsUsage` if it takes arguments, and a clear `Usage` on every flag.
-2. Register it in `newApp` in `cmd/apigent/main.go`.
-3. If it prints data, add `--json` (`-j`) and honor `jsonOutput(c)`. If it can prompt, gate the prompt with `canPrompt`. If it can show secrets, call `rejectReveal`.
-4. `apigent docs` is generated from the command tree, so a visible command and its flags appear automatically. Only add to `docs_sections.go` for a concept the flags can't describe, and keep it short.
-5. Keep `apigent docs --json` under the **32KB budget**. `TestDocsJSONListsEveryCommandCompactly` in `cmd/apigent/agent_test.go` enforces it and checks that every visible command is listed. Hidden commands (`Hidden: true`) are left out.
-6. Add tests, an entry under `## [Unreleased]` in `CHANGELOG.md`, and README updates if users will notice the change.
+1. If it prints data, add `--json` (`-j`) and honor `jsonOutput(c)`. If it can prompt, gate the prompt with `canPrompt`. If it can show secrets, call `rejectReveal`. Give every flag a clear `Usage`.
+2. `apigent docs` is generated from the command tree. Only add to `docs_sections.go` for a concept the flags can't describe, and keep it short.
+3. Keep `apigent docs --json` under the **32KB budget**. `TestDocsJSONListsEveryCommandCompactly` in `cmd/apigent/agent_test.go` enforces it and checks that every visible command is listed. Hidden commands (`Hidden: true`) are left out.
+4. Add tests, an entry under `## [Unreleased]` in `CHANGELOG.md`, and README updates if users will notice the change.
 
 ## Commits
 
@@ -56,14 +37,6 @@ Conventional prefixes (`feat(scope):`, `fix:`, `docs:`, `test:`, `refactor:`, `c
 
 ## Agent skills
 
-### Issue tracker
-
-Issues live in GitHub Issues for bsreeram08/apigent, managed with the `gh` CLI. See `docs/agents/issue-tracker.md`.
-
-### Triage labels
-
-Default labels: needs-triage, needs-info, ready-for-agent, ready-for-human, wontfix. See `docs/agents/triage-labels.md`.
-
-### Domain docs
-
-Single-context: `CONTEXT.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
+- Issues: GitHub Issues for bsreeram08/apigent via `gh`. See `docs/agents/issue-tracker.md`.
+- Triage labels: needs-triage, needs-info, ready-for-agent, ready-for-human, wontfix. See `docs/agents/triage-labels.md`.
+- Domain docs: single-context, `CONTEXT.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
