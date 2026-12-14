@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/bsreeram08/apigent/internal/storage/leveldbx"
 	"github.com/bsreeram08/apigent/pkg/types"
 	"github.com/google/uuid"
 	"github.com/syndtr/goleveldb/leveldb"
@@ -135,7 +136,7 @@ func (db *LMDB) Open() error {
 	defer db.mu.Unlock()
 
 	var err error
-	db.DB, err = leveldb.OpenFile(db.dbPath, &opt.Options{
+	db.DB, err = leveldbx.Open(db.dbPath, &opt.Options{
 		WriteBuffer: 4 * 1024 * 1024, // 4MB write buffer
 	})
 	if err != nil {
