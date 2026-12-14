@@ -1,23 +1,23 @@
 class Apigent < Formula
   desc "Saved API requests your AI agents can run without ever seeing the keys"
   homepage "https://github.com/bsreeram08/apigent"
-  version "0.9.1"
+  version "0.9.2"
   license "MIT"
 
   on_macos do
     if Hardware::CPU.arm?
-      url "https://github.com/bsreeram08/apigent/releases/download/v0.9.1/apigent-darwin-arm64.tar.gz"
-      sha256 "cf8c2f5e1afe542ab1cfdafab1c5fba1ab8062d9478b232b0389fb143797aaf8"
+      url "https://github.com/bsreeram08/apigent/releases/download/v0.9.2/apigent-darwin-arm64.tar.gz"
+      sha256 "d893a471a832c1f3fb70c7da11c0ff2c024227a244c3c1a942ec4bd0a8109654"
     end
   end
 
   on_linux do
     if Hardware::CPU.arm? && Hardware::CPU.is_64_bit?
-      url "https://github.com/bsreeram08/apigent/releases/download/v0.9.1/apigent-linux-arm64.tar.gz"
-      sha256 "f43477b7ddce6db78e1e2abc7ee8fcf250ad653a94792b6260ca6cefaaa973a1"
+      url "https://github.com/bsreeram08/apigent/releases/download/v0.9.2/apigent-linux-arm64.tar.gz"
+      sha256 "9c0346c46e97514eacb9b5262c972b39324874cfd53581e4ed3fa48006df5205"
     elsif Hardware::CPU.intel?
-      url "https://github.com/bsreeram08/apigent/releases/download/v0.9.1/apigent-linux-amd64.tar.gz"
-      sha256 "40b0bbd1a3412060f6084474e79c5ef071251bd10e3822778a30f368913cee47"
+      url "https://github.com/bsreeram08/apigent/releases/download/v0.9.2/apigent-linux-amd64.tar.gz"
+      sha256 "f234f74ed37f2fa81126ab13e8cecc246a6568d34d72820df406a3339dee6802"
     end
   end
 
