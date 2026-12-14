@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bsreeram08/apigent/internal/env"
 	"github.com/bsreeram08/apigent/internal/storage/memstore"
@@ -169,5 +171,24 @@ func TestUniqueToolName(t *testing.T) {
 		if got := uniqueToolName(tc.in, used); got != tc.want {
 			t.Errorf("uniqueToolName(%q) = %q, want %q", tc.in, got, tc.want)
 		}
+	}
+}
+
+func TestMCPServeStopsWhenCancelledWhileWaitingForInput(t *testing.T) {
+	srv, _ := mcpFixture(t)
+	in, w := io.Pipe() // never written: serve is blocked reading, as on an idle stdin
+	defer w.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- srv.serve(ctx, in, io.Discard) }()
+
+	cancel() // what Ctrl+C or SIGTERM does through main's signal context
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("serve returned %v, want nil", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("serve kept waiting for input after its context was cancelled")
 	}
 }

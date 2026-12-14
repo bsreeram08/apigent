@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- Ctrl+C and SIGTERM stop `apigent mcp`. The server waited on stdin and ignored the signal until input arrived, so a server started by hand could only be suspended or killed. Run from a terminal, it now also says that an MCP client should start it.
+
 ## [v0.9.2] - 2026-12-14
 
 ### Fixed
