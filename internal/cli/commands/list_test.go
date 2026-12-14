@@ -2,10 +2,13 @@ package commands
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
+	"github.com/bsreeram08/apigent/internal/storage/memstore"
 	"github.com/bsreeram08/apigent/pkg/types"
+	"github.com/urfave/cli/v3"
 )
 
 func TestListCommand(t *testing.T) {
@@ -195,5 +198,79 @@ func TestListCommandJSONMasksLiteralSecrets(t *testing.T) {
 	})
 	if !strings.Contains(output, "sk_live_123") {
 		t.Fatalf("expected --reveal to show secret, got:\n%s", output)
+	}
+}
+
+func nestedFolderDB(t *testing.T) *memstore.DB {
+	t.Helper()
+	db := memstore.New()
+	for i, r := range []types.SavedRequest{
+		{Name: "root request", Method: "GET"},
+		{Name: "top folder request", Folder: "TMS", Method: "GET"},
+		{Name: "publish wifi", Folder: "TMS/V2/Actions", Method: "POST", Collection: "TMS"},
+		{Name: "ota surftouch ca", Folder: "TMS/V2/Actions/OTA/surftouch", Method: "POST", Collection: "TMS"},
+		{Name: "amex PROD retake order", Folder: "online/amex", Method: "POST", Collection: "online"},
+	} {
+		r := r
+		r.ID = string(rune('a' + i))
+		r.URL = "https://example.com"
+		if err := db.SaveRequest(&r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return db
+}
+
+func TestListTableShowsRequestsInNestedFolders(t *testing.T) {
+	db := nestedFolderDB(t)
+	out := captureStdout(t, func() {
+		if err := ListCommand(db).Run(context.Background(), []string{"list"}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	for _, want := range []string{"root request", "top folder request", "publish wifi", "ota surftouch ca", "amex PROD retake order", "surftouch/", "5 requests"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("list output missing %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestListTableOmitsFoldersWithoutMatches(t *testing.T) {
+	db := nestedFolderDB(t)
+	out := captureStdout(t, func() {
+		if err := ListCommand(db).Run(context.Background(), []string{"list", "-p", "AMEX prod"}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if !strings.Contains(out, "amex PROD retake order") || !strings.Contains(out, "1 requests") {
+		t.Fatalf("expected the amex request, got:\n%s", out)
+	}
+	for _, unwanted := range []string{"TMS/", "Actions/", "publish wifi"} {
+		if strings.Contains(out, unwanted) {
+			t.Errorf("filtered list should not show %q:\n%s", unwanted, out)
+		}
+	}
+}
+
+func TestListFormatListPrintsOneRequestPerLine(t *testing.T) {
+	db := nestedFolderDB(t)
+	out := captureStdout(t, func() {
+		if err := ListCommand(db).Run(context.Background(), []string{"list", "-f", "list", "-c", "TMS", "-s", "name"}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	want := "ota surftouch ca\tPOST\tTMS\npublish wifi\tPOST\tTMS\n"
+	if out != want {
+		t.Fatalf("got %q, want %q", out, want)
+	}
+}
+
+func TestListRejectsUnknownFormat(t *testing.T) {
+	cmd := ListCommand(memstore.New())
+	cmd.ExitErrHandler = func(context.Context, *cli.Command, error) {} // keep cli.Exit from exiting the test
+	err := cmd.Run(context.Background(), []string{"list", "-f", "csv"})
+	var exitErr cli.ExitCoder
+	if err == nil || !errors.As(err, &exitErr) || exitErr.ExitCode() != 2 {
+		t.Fatalf("expected usage error with exit code 2, got %v", err)
 	}
 }

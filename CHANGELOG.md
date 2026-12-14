@@ -1,5 +1,17 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- `list` shows requests in nested folders. The table looked them up by indentation instead of folder path, so only requests at the top level or one folder deep appeared: a library of 338 requests listed 164, while the count line still said 338.
+- `list --format list` prints one request per line (name, method and collection, tab-separated) in `--sort` order, for `grep`, `fzf` or `cut -f1`. The flag was accepted and ignored. Any other format is a usage error (exit 2).
+
+### Changed
+
+- `list --pattern` ignores case and matches every word, in any field and any order: `-p "amex prod"` finds `amex PROD retake order`. It also searches the folder path.
+- A filtered `list` shows only the folders that hold a matching request, not every folder in the library.
+
 ## [v0.9.1] - 2026-11-19
 
 ### Fixed

@@ -26,7 +26,7 @@ func ListCommand(db storage.DB) *cli.Command {
 			&cli.StringFlag{
 				Name:    "pattern",
 				Aliases: []string{"p"},
-				Usage:   "Filter by substring of name, URL or header value",
+				Usage:   "Search name, folder, URL and header values, ignoring case; every word must match (e.g. \"amex prod\")",
 			},
 			&cli.StringFlag{
 				Name:    "collection",
@@ -55,7 +55,7 @@ func ListCommand(db storage.DB) *cli.Command {
 			&cli.StringFlag{
 				Name:    "format",
 				Aliases: []string{"f"},
-				Usage:   "Output format (table|list)",
+				Usage:   "Output format: table (folder tree) or list (one request per line, tab-separated name, method, collection; for grep or fzf)",
 				Value:   "table",
 			},
 			&cli.IntFlag{
@@ -78,6 +78,10 @@ func ListCommand(db storage.DB) *cli.Command {
 			sortVal := c.String("sort")
 			if sortVal != "name" && sortVal != "updated" && sortVal != "collection" {
 				return fmt.Errorf("invalid sort '%s': must be one of name, updated, collection", sortVal)
+			}
+			format := c.String("format")
+			if format != "table" && format != "list" {
+				return cli.Exit(fmt.Sprintf("invalid format '%s': must be table or list", format), 2)
 			}
 			opts := &storage.ListOptions{
 				Collection: c.String("collection"),
@@ -113,13 +117,14 @@ func ListCommand(db storage.DB) *cli.Command {
 				return nil
 			}
 
-			folders, err := db.GetAllFolders()
-			if err != nil {
-				return fmt.Errorf("failed to get folders: %w", err)
+			if format == "list" {
+				printRequestLines(requests)
+				return nil
 			}
-			sort.Strings(folders)
 
-			folderTree := buildFolderTree(folders)
+			// Build the tree from the listed requests only, so a filtered
+			// list doesn't show every empty folder in the library.
+			folderTree := buildFolderTree(requestFolders(requests))
 			displayTree(folderTree, requests, c.Bool("wide") || !term.IsTerminal(int(os.Stdout.Fd())))
 
 			fmt.Printf("\n  %d requests\n", len(requests))
@@ -127,6 +132,37 @@ func ListCommand(db storage.DB) *cli.Command {
 			return nil
 		}),
 	}
+}
+
+// printRequestLines prints one request per line as name, method and
+// collection separated by tabs, in the order the store sorted them, so the
+// output can be piped to grep, fzf or cut -f1.
+func printRequestLines(requests []*types.SavedRequest) {
+	for _, req := range requests {
+		collection := req.Collection
+		if collection == "" {
+			collection = "-"
+		}
+		method := req.Method
+		if method == "" {
+			method = "GET"
+		}
+		fmt.Printf("%s\t%s\t%s\n", req.Name, method, collection)
+	}
+}
+
+// requestFolders returns the distinct, sorted folders of requests.
+func requestFolders(requests []*types.SavedRequest) []string {
+	seen := make(map[string]bool)
+	var folders []string
+	for _, req := range requests {
+		if req.Folder != "" && !seen[req.Folder] {
+			seen[req.Folder] = true
+			folders = append(folders, req.Folder)
+		}
+	}
+	sort.Strings(folders)
+	return folders
 }
 
 type folderNode struct {
@@ -216,12 +252,15 @@ func displayTree(tree map[string]*folderNode, requests []*types.SavedRequest, wi
 		printRequestRow(req, "", nameWidth)
 	}
 
-	displayFolderTree(tree, byFolder, "", nameWidth)
+	displayFolderTree(tree, byFolder, "", "", nameWidth)
 
 	fmt.Printf("└%s┘\n", border)
 }
 
-func displayFolderTree(tree map[string]*folderNode, byFolder map[string][]*types.SavedRequest, prefix string, nameWidth int) {
+// displayFolderTree prints each folder and its requests. pathPrefix is the
+// parent folder path ("a/b/") used to look up requests; indent is only for
+// display.
+func displayFolderTree(tree map[string]*folderNode, byFolder map[string][]*types.SavedRequest, pathPrefix, indent string, nameWidth int) {
 	sortedKeys := make([]string, 0, len(tree))
 	for k := range tree {
 		sortedKeys = append(sortedKeys, k)
@@ -230,21 +269,21 @@ func displayFolderTree(tree map[string]*folderNode, byFolder map[string][]*types
 
 	for _, key := range sortedKeys {
 		node := tree[key]
-		fullPath := prefix + key
+		fullPath := pathPrefix + key
 
-		fmt.Printf("│  %s%s/\n", prefix, key)
+		fmt.Printf("│  %s%s/\n", indent, key)
 
 		if reqs, ok := byFolder[fullPath]; ok {
 			sort.Slice(reqs, func(i, j int) bool {
 				return reqs[i].Name < reqs[j].Name
 			})
 			for _, req := range reqs {
-				printRequestRow(req, prefix+"  ", nameWidth)
+				printRequestRow(req, indent+"  ", nameWidth)
 			}
 		}
 
 		if len(node.children) > 0 {
-			displayFolderTree(node.children, byFolder, prefix+"  ", nameWidth)
+			displayFolderTree(node.children, byFolder, fullPath+"/", indent+"  ", nameWidth)
 		}
 	}
 }

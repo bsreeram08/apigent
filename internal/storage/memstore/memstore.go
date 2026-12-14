@@ -114,7 +114,7 @@ func (db *DB) ListRequests(opts *storage.ListOptions) ([]*types.SavedRequest, er
 		if opts.Tag != "" && !containsString(req.Tags, opts.Tag) {
 			return false
 		}
-		return opts.Pattern == "" || matchesPattern(req, opts.Pattern)
+		return opts.Pattern == "" || storage.MatchesPattern(req, opts.Pattern)
 	}, opts.Limit), nil
 }
 
@@ -468,20 +468,6 @@ func copyCollection(source *types.Collection) *types.Collection {
 func containsString(values []string, want string) bool {
 	for _, v := range values {
 		if v == want {
-			return true
-		}
-	}
-	return false
-}
-
-// matchesPattern mirrors the LMDB filter: pattern is a substring of the
-// request's name, URL, or any header value.
-func matchesPattern(req *types.SavedRequest, pattern string) bool {
-	if strings.Contains(req.Name, pattern) || strings.Contains(req.URL, pattern) {
-		return true
-	}
-	for _, h := range req.Headers {
-		if strings.Contains(h.Value, pattern) {
 			return true
 		}
 	}

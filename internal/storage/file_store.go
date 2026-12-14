@@ -838,7 +838,7 @@ func requestMatchesOptions(req *types.SavedRequest, opts *ListOptions) bool {
 	if opts.Tag != "" && !stringSliceContains(req.Tags, opts.Tag) {
 		return false
 	}
-	if opts.Pattern != "" && !matchesPattern(req, opts.Pattern) {
+	if opts.Pattern != "" && !MatchesPattern(req, opts.Pattern) {
 		return false
 	}
 	return true

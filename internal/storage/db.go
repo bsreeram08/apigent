@@ -421,7 +421,7 @@ func (db *LMDB) ListRequests(opts *ListOptions) ([]*types.SavedRequest, error) {
 		seen[req.Name] = true
 
 		// Apply pattern filter
-		if opts.Pattern != "" && !matchesPattern(req, opts.Pattern) {
+		if opts.Pattern != "" && !MatchesPattern(req, opts.Pattern) {
 			continue
 		}
 
@@ -992,16 +992,31 @@ func stringSet(values []string) map[string]bool {
 var JSONMarshal = json.Marshal
 var JSONUnmarshal = json.Unmarshal
 
-// matchesPattern reports whether pattern is a substring of the request's name,
-// URL, or any header value (e.g. a merchant ID).
-func matchesPattern(req *types.SavedRequest, pattern string) bool {
-	if strings.Contains(req.Name, pattern) || strings.Contains(req.URL, pattern) {
+// MatchesPattern reports whether every whitespace-separated term of pattern
+// appears, ignoring case, in the request's name, folder, URL or a header value
+// (e.g. a merchant ID). Terms may match different fields, so "amex prod" finds
+// "amex PROD retake order".
+func MatchesPattern(req *types.SavedRequest, pattern string) bool {
+	terms := strings.Fields(strings.ToLower(pattern))
+	if len(terms) == 0 {
 		return true
 	}
+	fields := make([]string, 0, 3+len(req.Headers))
+	fields = append(fields, strings.ToLower(req.Name), strings.ToLower(req.Folder), strings.ToLower(req.URL))
 	for _, h := range req.Headers {
-		if strings.Contains(h.Value, pattern) {
-			return true
+		fields = append(fields, strings.ToLower(h.Value))
+	}
+	for _, term := range terms {
+		found := false
+		for _, f := range fields {
+			if strings.Contains(f, term) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
 		}
 	}
-	return false
+	return true
 }
