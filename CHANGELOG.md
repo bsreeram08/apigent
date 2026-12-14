@@ -6,6 +6,7 @@
 
 - `list` shows requests in nested folders. The table looked them up by indentation instead of folder path, so only requests at the top level or one folder deep appeared: a library of 338 requests listed 164, while the count line still said 338.
 - `list --format list` prints one request per line (name, method and collection, tab-separated) in `--sort` order, for `grep`, `fzf` or `cut -f1`. The flag was accepted and ignored. Any other format is a usage error (exit 2).
+- A command run while another apigent process has the database open (an `apigent mcp` tool call, a `run` in another terminal) waits up to 5 seconds for it instead of failing with `failed to open database: resource temporarily unavailable`. If the database is still busy, the error says it is in use by another apigent process.
 
 ### Changed
 
