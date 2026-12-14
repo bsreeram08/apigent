@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/bsreeram08/apigent/internal/storage/leveldbx"
 	"github.com/syndtr/goleveldb/leveldb"
 	"github.com/syndtr/goleveldb/leveldb/opt"
 	"golang.org/x/net/publicsuffix"
@@ -323,7 +324,7 @@ func NewLMDBCookieDB() (*LMDBCookieDB, error) {
 
 func (c *LMDBCookieDB) Open() error {
 	var err error
-	c.db, err = leveldb.OpenFile(c.dbPath, &opt.Options{
+	c.db, err = leveldbx.Open(c.dbPath, &opt.Options{
 		WriteBuffer: 4 * 1024 * 1024,
 	})
 	return err
