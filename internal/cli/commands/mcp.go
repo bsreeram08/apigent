@@ -22,6 +22,7 @@ import (
 	"github.com/bsreeram08/apigent/internal/storage"
 	"github.com/bsreeram08/apigent/pkg/types"
 	"github.com/urfave/cli/v3"
+	"golang.org/x/term"
 )
 
 // The mcp command serves saved requests as Model Context Protocol tools
@@ -78,6 +79,9 @@ Example client config: {"command": "apigent", "args": ["mcp", "--env", "dev"]}`,
 				collection: c.String("collection"),
 				version:    c.Root().Version,
 				runRequest: childRunner(self, global),
+			}
+			if term.IsTerminal(int(os.Stdin.Fd())) {
+				fmt.Fprintf(os.Stderr, "%s mcp is an MCP server: an MCP client such as Claude Code starts it and talks JSON-RPC on stdin.\nAdd it to the client's config instead of running it here. Press Ctrl+C to quit.\n", brand.Name)
 			}
 			return srv.serve(ctx, os.Stdin, os.Stdout)
 		},
@@ -140,26 +144,45 @@ const (
 	rpcInvalidParams  = -32602
 )
 
-// serve handles newline-delimited JSON-RPC messages until in is closed.
-// Requests are handled one at a time, in order.
+// serve handles newline-delimited JSON-RPC messages until in is closed or
+// ctx is cancelled (Ctrl+C, SIGTERM). Requests are handled one at a time, in
+// order.
 func (s *mcpServer) serve(ctx context.Context, in io.Reader, out io.Writer) error {
-	scanner := bufio.NewScanner(in)
-	scanner.Buffer(make([]byte, 64*1024), 16*1024*1024)
-	for scanner.Scan() {
-		line := bytes.TrimSpace(scanner.Bytes())
-		if len(line) == 0 {
-			continue
-		}
-		if resp := s.handle(ctx, line); resp != nil {
-			if err := writeJSONLine(out, resp); err != nil {
-				return err
+	// Read in a goroutine: a read from stdin blocks until input arrives and
+	// can't be interrupted, so the loop below must not wait on it alone.
+	lines := make(chan []byte)
+	readErr := make(chan error, 1)
+	go func() {
+		scanner := bufio.NewScanner(in)
+		scanner.Buffer(make([]byte, 64*1024), 16*1024*1024)
+		for scanner.Scan() {
+			line := bytes.TrimSpace(scanner.Bytes())
+			if len(line) == 0 {
+				continue
+			}
+			select {
+			case lines <- append([]byte(nil), line...):
+			case <-ctx.Done():
+				return
 			}
 		}
-		if ctx.Err() != nil {
+		readErr <- scanner.Err()
+	}()
+
+	for {
+		select {
+		case <-ctx.Done():
 			return nil
+		case err := <-readErr:
+			return err
+		case line := <-lines:
+			if resp := s.handle(ctx, line); resp != nil {
+				if err := writeJSONLine(out, resp); err != nil {
+					return err
+				}
+			}
 		}
 	}
-	return scanner.Err()
 }
 
 // handle returns the response to one message, or nil for a notification.
