@@ -1,5 +1,16 @@
 # Changelog
 
+## [Unreleased]
+
+### Security
+
+- Release binaries are built with Go 1.27.5 instead of 1.26.3, which fixes the standard-library vulnerabilities in 1.26.3 (net/http, HTTP/2, crypto and others). `govulncheck` found 63 vulnerabilities in the v0.9.3 binary and none in a build from this version.
+- Dependencies updated to fixed versions: `golang.org/x/crypto` v0.60.0 (SSH key parsing used by `share`), `golang.org/x/net` v0.64.0, `golang.org/x/text` v0.44.0, `google.golang.org/grpc` v1.83.2 and `filippo.io/edwards25519` v1.1.1. No new modules were added.
+
+### Changed
+
+- Building from source needs Go 1.26 or newer (`golang.org/x/net` v0.64.0 requires it). gRPC v1.83.2 also fixes the build under Go 1.27, where v1.81.1 failed with `undefined: http2.TrailerPrefix`.
+
 ## [v0.9.3] - 2026-12-14
 
 ### Fixed
