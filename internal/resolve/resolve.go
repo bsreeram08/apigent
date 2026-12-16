@@ -52,6 +52,15 @@ type Scopes struct {
 	EnvSecrets        map[string]bool
 	CollectionSecrets map[string]bool
 
+	// CLISecrets names the CLI values that are secret, such as values typed
+	// at a hidden prompt.
+	CLISecrets map[string]bool
+
+	// Ask names the ask variables (see AskVariables): their environment and
+	// collection values are ignored, and their values are always secret.
+	// Resolve adds the ask variables of the request it resolves.
+	Ask map[string]bool
+
 	// Runtime holds values extracted from responses or set by scripts
 	// earlier in a run. It is the top scope; each value keeps its own
 	// origin so --persist writes it back where it came from.
@@ -173,22 +182,80 @@ var collectionRefPattern = regexp.MustCompile(`\{\{(\w+)\}\}`)
 func Vars(s Scopes) map[string]Var {
 	vars := make(map[string]Var, len(s.Env)+len(s.Collection)+len(s.Data)+len(s.CLI)+len(s.Runtime))
 	for key, value := range s.Env {
-		vars[key] = Var{Value: value, Origin: OriginEnvironment, Secret: s.EnvSecrets[key]}
+		if !s.Ask[key] {
+			vars[key] = Var{Value: value, Origin: OriginEnvironment, Secret: s.EnvSecrets[key]}
+		}
 	}
 	for key, value := range s.Collection {
-		vars[key] = Var{Value: resolveEnvRefs(value, s.Env), Origin: OriginCollection, Secret: s.CollectionSecrets[key]}
+		if !s.Ask[key] {
+			vars[key] = Var{Value: resolveEnvRefs(value, s.Env), Origin: OriginCollection, Secret: s.CollectionSecrets[key]}
+		}
 	}
 	for key, value := range s.Data {
-		vars[key] = Var{Value: value, Origin: OriginData}
+		vars[key] = Var{Value: value, Origin: OriginData, Secret: s.Ask[key]}
 	}
 	for key, value := range s.CLI {
-		vars[key] = Var{Value: value, Origin: OriginCLI}
+		vars[key] = Var{Value: value, Origin: OriginCLI, Secret: s.CLISecrets[key] || s.Ask[key]}
 	}
 	for key, v := range s.Runtime {
-		v.Secret = v.Secret || s.secret(v.Origin, key)
+		v.Secret = v.Secret || s.secret(v.Origin, key) || s.Ask[key]
 		vars[key] = v
 	}
 	return vars
+}
+
+// AskVariables returns the ask variables of req, sorted: the names in
+// req.Ask and the variables of its {{name:ask}} placeholders. An ask
+// variable is asked on every run; it is never filled from, or persisted to,
+// an environment or collection.
+func AskVariables(req *types.SavedRequest) []string {
+	if req == nil {
+		return nil
+	}
+	seen := make(map[string]bool)
+	add := func(names ...string) {
+		for _, name := range names {
+			if name = strings.TrimSpace(name); name != "" {
+				seen[name] = true
+			}
+		}
+	}
+	add(req.Ask...)
+	add(template.AskNames(req.URL)...)
+	add(template.AskNames(req.Body)...)
+	for _, h := range req.Headers {
+		add(template.AskNames(h.Key)...)
+		add(template.AskNames(h.Value)...)
+	}
+	if req.AuthConfig != nil {
+		for _, v := range req.AuthConfig.Params {
+			add(template.AskNames(v)...)
+		}
+	}
+	names := make([]string, 0, len(seen))
+	for name := range seen {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// WithAsk returns s with the ask variables of req added to s.Ask. The
+// other maps are shared with s.
+func WithAsk(s Scopes, req *types.SavedRequest) Scopes {
+	names := AskVariables(req)
+	if len(names) == 0 {
+		return s
+	}
+	ask := make(map[string]bool, len(s.Ask)+len(names))
+	for name := range s.Ask {
+		ask[name] = true
+	}
+	for _, name := range names {
+		ask[name] = true
+	}
+	s.Ask = ask
+	return s
 }
 
 func (s Scopes) secret(origin Origin, key string) bool {
@@ -220,7 +287,7 @@ func resolveEnvRefs(value string, env map[string]string) string {
 // URL, header keys and values, body and auth params, then applying auth. All
 // problems are collected, not just the first.
 func Resolve(req *types.SavedRequest, s Scopes, o Options) (Resolved, Problems) {
-	vars := Vars(s)
+	vars := Vars(WithAsk(s, req))
 	f := &filler{values: make(map[string]string, len(vars)), dynamic: template.DynamicResolve}
 	if o.Preview {
 		f.dynamic = template.DynamicKeep

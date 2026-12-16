@@ -15,6 +15,9 @@ func TestMain(m *testing.M) {
 	// without fakeClipboard gets an error instead of running pbcopy, xclip
 	// or wl-copy.
 	clipboardWrite = func(string) error { return errRealClipboard }
+	// No test may wait for typed input: run only prompts when a test
+	// installs a fake with fakeRunPrompt.
+	runStdinIsTerminal = func() bool { return false }
 	os.Exit(m.Run())
 }
 

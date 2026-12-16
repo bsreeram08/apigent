@@ -39,7 +39,7 @@ func mcpFixture(t *testing.T) (*mcpServer, *[][]string) {
 	var calls [][]string
 	srv := &mcpServer{
 		db: db, envStorage: envs, envName: "dev", version: "test",
-		runRequest: func(ctx context.Context, args []string) ([]byte, error) {
+		runRequest: func(ctx context.Context, args []string, secrets map[string]string) ([]byte, error) {
 			calls = append(calls, args)
 			return []byte(`{"ok":true,"status":200,"body":{"id":"u_1"}}` + "\n"), nil
 		},

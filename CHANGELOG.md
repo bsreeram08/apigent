@@ -1,5 +1,23 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- `run` asks for placeholders nothing fills when it runs on a terminal, without echo for secret or secret-looking names. With `--no-input`, `--json`, `--agent` or without a terminal it fails as before.
+- Ask variables: `save --ask NAME` or `{{NAME:ask}}`. The value is asked on every run, never taken from or written to an environment or collection, and masked in execution records. Agent mode refuses `--var` for one.
+- `apigent mcp` asks the user for ask variables and secret-like placeholders through MCP URL elicitation (protocol 2025-11-25): a one-time page on 127.0.0.1 that sends the values to apigent, not to the model. They are no longer tool arguments. Clients without URL elicitation get a refusal naming the terminal command.
+- `save --redact jsonpath:<path>|header:<name>` and `--no-record-body` keep response values out of execution records (history, `diag`, `timeline`, `diff`); the live response is still printed once. `edit` gains `--remove-ask`, `--remove-redact` and `--record-body`.
+- `history delete <id>...` and `history clear <request>` (asks on a terminal, otherwise needs `--yes`).
+- `{{$jwt(VAR).claim}}` fills in a claim of the JWT held in a variable (signature not checked).
+- `env unset <env> KEY [KEY...]` takes keys as arguments, like `env set`. `env delete` asks for confirmation on a terminal when the environment has variables; `--yes` (`--force`) skips it.
+
+### Changed
+
+- `--project-dir` or `APIGENT_PROJECT_DIR` naming a directory without `.apigent/` is an error (exit 1) instead of silently using the global library. Run `apigent init --project-dir <dir>` first.
+- `apigent mcp`: a fillable placeholder with a secret-like name (`*token*`, `*key*`, `*password*`, ...) is no longer a tool argument. Through a client without URL elicitation, such a tool now returns a refusal; define the value in the environment or run the request in a terminal.
+- Values typed at a hidden prompt are masked in the stored response body and headers too, in case the server echoes them.
+
 ## [v0.9.4] - 2026-12-16
 
 ### Security

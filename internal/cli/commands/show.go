@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/bsreeram08/apigent/internal/redact"
+	"github.com/bsreeram08/apigent/internal/resolve"
 	"github.com/bsreeram08/apigent/internal/storage"
 	"github.com/bsreeram08/apigent/pkg/types"
 	"github.com/urfave/cli/v3"
@@ -136,6 +137,19 @@ func ShowCommand(db storage.DB) *cli.Command {
 					fmt.Println("\nAssertions:")
 					for _, a := range req.Assertions {
 						fmt.Printf("  %s %s %s\n", a.Field, a.Op, a.Value)
+					}
+				}
+
+				if ask := resolve.AskVariables(req); len(ask) > 0 {
+					fmt.Printf("\nAsked every run: %s\n", strings.Join(ask, ", "))
+				}
+				if len(req.RedactResponse) > 0 || req.NoRecordBody {
+					fmt.Println("\nKept out of history:")
+					if req.NoRecordBody {
+						fmt.Println("  response body")
+					}
+					for _, rule := range req.RedactResponse {
+						fmt.Printf("  %s\n", rule)
 					}
 				}
 

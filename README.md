@@ -142,6 +142,27 @@ apigent env set partner-beta 'API_KEY={{SA_KEY}}'
 
 Secret values are encrypted at rest with AES-256-GCM. `env show`, `show`, `list --json`, `cookies list`, `codegen` and `paste` mask secret values, credential headers and cookie values unless you pass `--reveal`.
 
+### Per-run secrets
+
+Some values should not be stored at all: a short-lived admin token, or a one-time password a request returns.
+
+```bash
+apigent save "create service account" -X POST '{{BASE_URL}}/merchants/{{MERCHANT_ID}}/service-accounts' \
+  -H 'Authorization: Bearer {{CG_TOKEN}}' \
+  --ask CG_TOKEN --redact 'jsonpath:$.data.password'
+
+apigent run "create service account" --var MERCHANT_ID=m-42
+# CG_TOKEN (hidden, asked every run): ****
+# {"data":{"user":"sa-1","password":"Xk3..."}}     <- printed once
+```
+
+- `--ask NAME` (or `{{NAME:ask}}` in the request) asks for the value on every run, without echo. It is never read from or written to an environment or collection, and it is masked in execution records.
+- On a terminal, `run` asks for any placeholder nothing fills, hidden when the variable is secret or its name looks like one (`*token*`, `*key*`, `*password*`). With `--no-input`, `--json`, `--agent` or a pipe it fails as before.
+- `--redact jsonpath:$.data.password` (also `[n]`, `[*]`, `.*`) or `--redact header:Set-Cookie` masks a response value in history, `diag`, `timeline` and `diff`; it is printed once on stdout (masked in agent mode). `--no-record-body` keeps the whole response body out of records. `edit` has `--remove-ask`, `--remove-redact` and `--record-body`.
+- `apigent history delete <id>` and `apigent history clear <request> --yes` remove records.
+- In agent mode `--var` cannot set an ask variable. In `apigent mcp`, ask variables and secret-like placeholders are not tool arguments: the server asks the user on a one-time page on `127.0.0.1` through MCP URL elicitation (protocol 2025-11-25), so the value never reaches the model. A client without URL elicitation gets a refusal that names the terminal command instead.
+- `{{$jwt(TOKEN).sub}}` fills in a claim of the JWT in `TOKEN` (the signature is not checked).
+
 ### Placeholders
 
 ```bash
@@ -153,7 +174,8 @@ apigent run create-order --env dev --var amount=5
 
 - `{{name}}` works in the URL, headers, body and auth params.
 - Types: `num`, `bool`, `raw`.
-- Dynamic values: `{{$uuid}}`, `{{$timestamp}}`, `{{$isoTimestamp}}`, `{{$randomInt(1,100)}}`, `{{$randomString(8)}}`, `{{$randomEmail}}`.
+- Dynamic values: `{{$uuid}}`, `{{$timestamp}}`, `{{$isoTimestamp}}`, `{{$randomInt(1,100)}}`, `{{$randomString(8)}}`, `{{$randomEmail}}`, and `{{$jwt(VAR).claim}}`.
+- `{{name:ask}}` asks for the value on every run (see [Per-run secrets](#per-run-secrets)).
 - An unresolved placeholder fails the run with a resolution problem instead of being sent.
 - Scope precedence, lowest first: environment < collection < data row (`--data`) < CLI (`--var`) < runtime (values extracted or set by a script earlier in the run).
 
@@ -183,6 +205,8 @@ apigent init                          # create .apigent/ in this repo
 apigent collection migrate checkout   # move the collection into .apigent/ to commit it
 ```
 
+In a project, environments and collections (with their requests) live in `.apigent/`. A request saved without `--collection`, execution history and cookies stay in the global library, and lists show both. `--project-dir` (or `APIGENT_PROJECT_DIR`) pointing at a directory without `.apigent/` is an error, so nothing lands in the global library by mistake.
+
 `.apigent/.gitignore` keeps the local `collection.key` files out of git. To share secrets, use `apigent collection export --passphrase` and `apigent collection import --passphrase`. In CI, set `APIGENT_IMPORT_PASSPHRASE` instead.
 
 ### Diagnosing failures and history
@@ -194,6 +218,8 @@ apigent history get-user              # record ids, statuses and durations
 apigent diag 078b9896                 # any unique id prefix works; --full, --json
 apigent diff get-user                 # compare the last two responses
 apigent timeline --since 24h
+apigent history delete 078b9896       # remove a record
+apigent history clear get-user --yes  # remove every record of a request
 ```
 
 `diag` shows the request as sent, where each variable came from, the response, assertions, and what changed since the last successful run. Secret values are masked before records are saved.
@@ -279,7 +305,7 @@ Work with names, not secrets: have a human create environments with `KEY=-`, the
 | `edit` | Edit a saved request |
 | `rename` / `delete` | Rename or remove a saved request |
 | `detect` | Parse a curl command from stdin or a file |
-| `history` | Execution history for a request |
+| `history` | Execution history for a request; `history delete` / `history clear` remove records |
 | `timeline` | Execution timeline across all requests |
 | `diff` | Compare responses for a request |
 | `diag` | Inspect one execution and compare it with the last success |

@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -156,6 +157,9 @@ func EnvCommand(db env.Store) *cli.Command {
 				Name:    "delete",
 				Aliases: []string{"rm", "remove", "del"},
 				Usage:   "Delete an environment",
+				Flags: []cli.Flag{
+					&cli.BoolFlag{Name: "yes", Aliases: []string{"y", "force"}, Usage: "Delete without asking (asks only on a terminal)"},
+				},
 				Action: func(ctx context.Context, c *cli.Command) error {
 					args := c.Args()
 					if args.Len() < 1 {
@@ -169,6 +173,13 @@ func EnvCommand(db env.Store) *cli.Command {
 					}
 					if env == nil {
 						return fmt.Errorf("environment '%s' not found", name)
+					}
+					if !c.Bool("yes") && len(env.Variables) > 0 && canPrompt(c, envDeleteIsInteractive) {
+						fmt.Printf("Environment %q has %s. Delete it? [y/N] ", name, pluralizeCount(len(env.Variables), "variable", "variables"))
+						answer, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+						if a := strings.ToLower(strings.TrimSpace(answer)); a != "y" && a != "yes" {
+							return fmt.Errorf("environment '%s' not deleted", name)
+						}
 					}
 
 					if err := db.DeleteEnv(env.ID); err != nil {
@@ -323,22 +334,26 @@ func EnvCommand(db env.Store) *cli.Command {
 				},
 			},
 			{
-				Name:  "unset",
-				Usage: "Unset a variable in an environment",
+				Name:      "unset",
+				Usage:     "Unset variables in an environment",
+				UsageText: "apigent env unset <env> KEY [KEY ...]",
 				Flags: []cli.Flag{
 					&cli.StringSliceFlag{
-						Name:     "var",
-						Aliases:  []string{"v"},
-						Usage:    "Variable key to remove (can repeat)",
-						Required: true,
+						Name:    "var",
+						Aliases: []string{"v"},
+						Usage:   "Variable key to remove (can repeat); positional KEY also supported",
 					},
 				},
 				Action: func(ctx context.Context, c *cli.Command) error {
 					args := c.Args()
 					if args.Len() < 1 {
-						return fmt.Errorf("environment name argument is required")
+						return fmt.Errorf("environment name argument is required: apigent env unset <env> KEY [KEY ...]")
 					}
 					name := args.Get(0)
+					keys := append(c.StringSlice("var"), args.Slice()[1:]...)
+					if len(keys) == 0 {
+						return fmt.Errorf("variable is required: apigent env unset <env> KEY [KEY ...]")
+					}
 
 					env, err := db.GetEnvByName(name)
 					if err != nil {
@@ -348,7 +363,11 @@ func EnvCommand(db env.Store) *cli.Command {
 						return fmt.Errorf("environment '%s' not found", name)
 					}
 
-					for _, key := range c.StringSlice("var") {
+					var missing []string
+					for _, key := range keys {
+						if _, ok := env.Variables[key]; !ok {
+							missing = append(missing, key)
+						}
 						env.DeleteVariable(key)
 					}
 
@@ -357,6 +376,9 @@ func EnvCommand(db env.Store) *cli.Command {
 					}
 
 					fmt.Printf("✓ Updated environment '%s'\n", name)
+					if len(missing) > 0 {
+						fmt.Fprintf(os.Stderr, "note: not set in '%s': %s\n", name, strings.Join(missing, ", "))
+					}
 					return nil
 				},
 			},
@@ -489,6 +511,12 @@ func parseVarAssignments(c *cli.Command, pairs []string) ([][2]string, error) {
 		}
 	}
 	return out, nil
+}
+
+// envDeleteIsInteractive reports whether env delete may ask for
+// confirmation; replaced in tests.
+var envDeleteIsInteractive = func() bool {
+	return term.IsTerminal(int(os.Stdin.Fd()))
 }
 
 func commandReader(c *cli.Command) io.Reader {

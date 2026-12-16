@@ -110,6 +110,13 @@ func RunCommand(db storage.DB, envStorage env.Store, runnerOpts ...runner.Option
 				Aliases: []string{"j"},
 				Usage:   "JSON object per execution (NDJSON for --chain/--data), nothing else on stdout",
 			},
+			&cli.BoolFlag{
+				// Used by `apigent mcp` to pass values the user typed in an
+				// elicitation without putting them on the command line.
+				Name:   varsStdinFlag,
+				Usage:  "Read secret variables as a JSON object of strings from stdin",
+				Hidden: true,
+			},
 		},
 		Action: jsonAction(func(ctx context.Context, c *cli.Command) error {
 			if agentMode(c) && c.String("output") != "" {
@@ -169,11 +176,9 @@ func RunCommand(db storage.DB, envStorage env.Store, runnerOpts ...runner.Option
 				}
 			}
 
-			cliVars := make(map[string]string)
-			for _, pair := range c.StringSlice("var") {
-				if idx := strings.Index(pair, "="); idx != -1 {
-					cliVars[pair[:idx]] = pair[idx+1:]
-				}
+			in, err := newRunInput(ctx, c)
+			if err != nil {
+				return err
 			}
 
 			if c.Bool("dry-run") {
@@ -181,20 +186,20 @@ func RunCommand(db storage.DB, envStorage env.Store, runnerOpts ...runner.Option
 					return cli.Exit("--dry-run cannot be combined with --data or --chain", 2)
 				}
 				if jsonOutput(c) {
-					return executeDryRunJSON(ctx, db, envStorage, name, runEnv, cliVars, os.Stdout)
+					return executeDryRunJSON(ctx, db, envStorage, name, runEnv, in, os.Stdout)
 				}
-				return executeDryRun(ctx, db, envStorage, name, runEnv, cliVars, os.Stdout)
+				return executeDryRun(ctx, db, envStorage, name, runEnv, in, os.Stdout)
 			}
 
 			if dataFile != "" {
-				return executeDataDriven(ctx, db, envStorage, name, runEnv, cliVars, c, persistEnvName, runnerOpts)
+				return executeDataDriven(ctx, db, envStorage, name, runEnv, in, c, persistEnvName, runnerOpts)
 			}
 
 			if enableChain {
-				return executeChain(ctx, db, envStorage, name, runEnv, cliVars, c, persistEnvName, runnerOpts)
+				return executeChain(ctx, db, envStorage, name, runEnv, in, c, persistEnvName, runnerOpts)
 			}
 
-			return executeSingleRequest(ctx, db, envStorage, name, runEnv, cliVars, c, persistEnvName, runnerOpts)
+			return executeSingleRequest(ctx, db, envStorage, name, runEnv, in, c, persistEnvName, runnerOpts)
 		}),
 	}
 }
@@ -208,7 +213,7 @@ func sortedStringKeys(values map[string]string) []string {
 	return keys
 }
 
-func executeChain(ctx context.Context, db storage.DB, envStorage env.Store, name string, runEnv *env.Environment, cliVars map[string]string, c *cli.Command, persistEnvName string, runnerOpts []runner.Option) error {
+func executeChain(ctx context.Context, db storage.DB, envStorage env.Store, name string, runEnv *env.Environment, in *runInput, c *cli.Command, persistEnvName string, runnerOpts []runner.Option) error {
 	currentName := name
 	visited := make(map[string]bool)
 	singleRunner := runner.NewRunner(db, envStorage, runnerOpts...)
@@ -269,10 +274,16 @@ func executeChain(ctx context.Context, db storage.DB, envStorage env.Store, name
 		if c.Bool("persist") && req.Collection == "" && persistEnvName == "" {
 			return finish(fmt.Errorf("--persist requires --env or an active environment"))
 		}
-		scopes := runner.ScopesFor(db, runEnv, req.Collection, cliVars)
+		if err := in.check(c, req); err != nil {
+			return finish(err)
+		}
+		scopes := in.scopes(db, runEnv, req.Collection)
 		scopes.Runtime = make(map[string]resolve.Var, len(dirtyForPersist))
 		for key, value := range dirtyForPersist {
 			scopes.Runtime[key] = resolve.Var{Value: value, Origin: dirtyOriginsForPersist[key]}
+		}
+		if err := in.fill(ctx, singleRunner, req, scopes); err != nil {
+			return finish(err)
 		}
 		currentCollectionName = req.Collection
 
@@ -372,7 +383,7 @@ func executeChain(ctx context.Context, db storage.DB, envStorage env.Store, name
 	return finish(fmt.Errorf("max iterations (%d) reached", maxChainIterations))
 }
 
-func executeSingleRequest(ctx context.Context, db storage.DB, envStorage env.Store, name string, runEnv *env.Environment, cliVars map[string]string, c *cli.Command, persistEnvName string, runnerOpts []runner.Option) error {
+func executeSingleRequest(ctx context.Context, db storage.DB, envStorage env.Store, name string, runEnv *env.Environment, in *runInput, c *cli.Command, persistEnvName string, runnerOpts []runner.Option) error {
 	req, err := db.GetRequestByName(name)
 	if err != nil {
 		return fmt.Errorf("request not found: %s", name)
@@ -387,7 +398,13 @@ func executeSingleRequest(ctx context.Context, db storage.DB, envStorage env.Sto
 		req = &copy
 	}
 
-	scopes := runner.ScopesFor(db, runEnv, req.Collection, cliVars)
+	if err := in.check(c, req); err != nil {
+		return err
+	}
+	scopes := in.scopes(db, runEnv, req.Collection)
+	if err := in.fill(ctx, runner.NewRunner(db, envStorage), req, scopes); err != nil {
+		return err
+	}
 	execution := runner.NewRunner(db, envStorage, runnerOpts...).RunSavedRequestInScopes(ctx, req, scopes)
 	jsonOut, strict := jsonOutput(c), agentMode(c)
 	reported := func(err error) error {
@@ -594,12 +611,12 @@ func warnUnpersisted(out io.Writer, dirty map[string]string) {
 // executeDryRun prints the request as it would be sent, after pre-request
 // scripts, and fails when it cannot be resolved. Secret values are masked in
 // the output.
-func executeDryRun(ctx context.Context, db storage.DB, envStorage env.Store, name string, runEnv *env.Environment, cliVars map[string]string, out io.Writer) error {
+func executeDryRun(ctx context.Context, db storage.DB, envStorage env.Store, name string, runEnv *env.Environment, in *runInput, out io.Writer) error {
 	req, err := db.GetRequestByName(name)
 	if err != nil {
 		return fmt.Errorf("request not found: %s", name)
 	}
-	scopes := runner.ScopesFor(db, runEnv, req.Collection, cliVars)
+	scopes := in.scopes(db, runEnv, req.Collection)
 	execution := runner.NewRunner(db, envStorage).PlanSavedRequest(ctx, req, scopes)
 	result := execution.Result
 	if result.Error != "" {
@@ -640,12 +657,12 @@ func executeDryRun(ctx context.Context, db storage.DB, envStorage env.Store, nam
 // executeDryRunJSON is executeDryRun printing one JSON object with
 // "dry_run": true and structured problems. Secret values are masked as in
 // executeDryRun.
-func executeDryRunJSON(ctx context.Context, db storage.DB, envStorage env.Store, name string, runEnv *env.Environment, cliVars map[string]string, out io.Writer) error {
+func executeDryRunJSON(ctx context.Context, db storage.DB, envStorage env.Store, name string, runEnv *env.Environment, in *runInput, out io.Writer) error {
 	req, err := db.GetRequestByName(name)
 	if err != nil {
 		return fmt.Errorf("request not found: %s", name)
 	}
-	scopes := runner.ScopesFor(db, runEnv, req.Collection, cliVars)
+	scopes := in.scopes(db, runEnv, req.Collection)
 	execution := runner.NewRunner(db, envStorage).PlanSavedRequest(ctx, req, scopes)
 	result := execution.Result
 	secrets := execution.Secrets()
@@ -741,7 +758,7 @@ func assertionVarsFromResult(result *runner.RequestResult) map[string]string {
 	return vars
 }
 
-func executeDataDriven(ctx context.Context, db storage.DB, envStorage env.Store, name string, runEnv *env.Environment, cliVars map[string]string, c *cli.Command, persistEnvName string, runnerOpts []runner.Option) error {
+func executeDataDriven(ctx context.Context, db storage.DB, envStorage env.Store, name string, runEnv *env.Environment, in *runInput, c *cli.Command, persistEnvName string, runnerOpts []runner.Option) error {
 	req, err := db.GetRequestByName(name)
 	if err != nil {
 		return fmt.Errorf("request not found: %s", name)
@@ -771,6 +788,13 @@ func executeDataDriven(ctx context.Context, db storage.DB, envStorage env.Store,
 		return fmt.Errorf("failed to load data file: %w", err)
 	}
 
+	if err := in.check(c, req); err != nil {
+		return err
+	}
+	if err := in.askOnce(ctx, req, loader.Headers()); err != nil {
+		return err
+	}
+
 	rowNum := 0
 	dirtyForPersist := make(map[string]string)
 	dirtyOriginsForPersist := make(map[string]resolve.Origin)
@@ -789,7 +813,7 @@ func executeDataDriven(ctx context.Context, db storage.DB, envStorage env.Store,
 			effectiveReq = &copy
 		}
 
-		scopes := runner.ScopesFor(db, runEnv, effectiveReq.Collection, cliVars)
+		scopes := in.scopes(db, runEnv, effectiveReq.Collection)
 		scopes.Data = rowVars
 		execution := singleRunner.RunSavedRequestInScopes(ctx, effectiveReq, scopes)
 		for key, value := range execution.Result.DirtyVars {

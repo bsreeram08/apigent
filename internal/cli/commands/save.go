@@ -95,10 +95,13 @@ func SaveCommand(db storage.DB) *cli.Command {
 				Aliases: []string{"post"},
 				Usage:   "Set post-response script",
 			},
-		}, authConfigFlags()...),
+		}, append(recordFlags(), authConfigFlags()...)...),
 		Action: func(ctx context.Context, c *cli.Command) error {
 			args := c.Args()
 			nameFlag := c.String("name")
+			if err := checkRecordFlags(c, askFlag, redactFlag); err != nil {
+				return err
+			}
 			extracts, err := parseExtractFlags(c.StringSlice("extract"))
 			if err != nil {
 				return cli.Exit(err.Error(), 2)
@@ -285,6 +288,9 @@ func SaveCommand(db storage.DB) *cli.Command {
 }
 
 func saveRequestWithCollectionGuard(c *cli.Command, db storage.DB, req *types.SavedRequest) error {
+	if req != nil {
+		applyRecordFlags(c, req)
+	}
 	if req == nil || strings.TrimSpace(req.Collection) == "" {
 		return db.SaveRequest(req)
 	}

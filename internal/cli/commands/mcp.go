@@ -13,6 +13,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/bsreeram08/apigent/internal/brand"
 	"github.com/bsreeram08/apigent/internal/env"
@@ -35,9 +37,24 @@ import (
 // the placeholders that the environment and collection leave undefined;
 // an agent cannot override a value they define (such as BASE_URL), so it
 // cannot redirect a request, and the secrets attached to it, elsewhere.
+//
+// Ask variables and secret placeholders (sensitively named ones such as
+// CG_TOKEN) are not tool arguments either: the server asks the user for
+// them through MCP URL elicitation, on a page apigent serves on 127.0.0.1,
+// and hands them to the run on its stdin. The value never passes through
+// the client or the model. Form elicitation is not used: MCP forbids it for
+// secrets. A client without URL elicitation gets a refusal naming the
+// command to run in a terminal instead.
 
 // mcpProtocolVersions are the MCP revisions this server speaks, newest first.
-var mcpProtocolVersions = []string{"2025-06-18", "2025-03-26", "2024-11-05"}
+var mcpProtocolVersions = []string{"2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"}
+
+// mcpURLElicitationVersion is the first revision with URL elicitation.
+const mcpURLElicitationVersion = "2025-11-25"
+
+// mcpElicitationWait is how long a tool call waits for the user to consent
+// to and complete a URL elicitation.
+const mcpElicitationWait = 10 * time.Minute
 
 // MCPCommand serves saved requests as MCP tools on stdin/stdout.
 func MCPCommand(db storage.DB, envStorage env.Store) *cli.Command {
@@ -90,14 +107,26 @@ Example client config: {"command": "apigent", "args": ["mcp", "--env", "dev"]}`,
 
 // childRunner runs `<self> --agent [global...] run <args...>` and returns its
 // stdout: one JSON object in agent mode. Stderr is dropped; in agent mode
-// every error is also reported on stdout.
-func childRunner(self string, global []string) func(ctx context.Context, args []string) ([]byte, error) {
-	return func(ctx context.Context, args []string) ([]byte, error) {
+// every error is also reported on stdout. secrets, when set, are passed as
+// JSON on the child's stdin (--vars-stdin), never on its command line.
+func childRunner(self string, global []string) func(ctx context.Context, args []string, secrets map[string]string) ([]byte, error) {
+	return func(ctx context.Context, args []string, secrets map[string]string) ([]byte, error) {
 		argv := append(append([]string{"--agent"}, global...), append([]string{"run"}, args...)...)
+		var stdin []byte
+		if len(secrets) > 0 {
+			argv = append(argv, "--"+varsStdinFlag)
+			var err error
+			if stdin, err = json.Marshal(secrets); err != nil {
+				return nil, err
+			}
+		}
 		cmd := exec.CommandContext(ctx, self, argv...)
 		var stdout bytes.Buffer
 		cmd.Stdout = &stdout
 		cmd.Stdin = nil
+		if stdin != nil {
+			cmd.Stdin = bytes.NewReader(stdin)
+		}
 		err := cmd.Run()
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {
@@ -114,8 +143,23 @@ type mcpServer struct {
 	envName    string
 	collection string
 	version    string
-	// runRequest runs the CLI run command with args; replaced in tests.
-	runRequest func(ctx context.Context, args []string) ([]byte, error)
+	// runRequest runs the CLI run command with args and secret values;
+	// replaced in tests.
+	runRequest func(ctx context.Context, args []string, secrets map[string]string) ([]byte, error)
+	// elicitationWait overrides mcpElicitationWait in tests.
+	elicitationWait time.Duration
+
+	// urlElicitation is set when the client declared URL elicitation in a
+	// protocol revision that has it.
+	urlElicitation bool
+
+	out      io.Writer
+	outMu    sync.Mutex
+	nextID   int
+	pendMu   sync.Mutex
+	pending  map[string]chan rpcMessage
+	requests chan []byte
+	closed   chan struct{} // closed when the client input ends
 }
 
 type rpcMessage struct {
@@ -123,6 +167,16 @@ type rpcMessage struct {
 	ID      json.RawMessage `json:"id,omitempty"`
 	Method  string          `json:"method,omitempty"`
 	Params  json.RawMessage `json:"params,omitempty"`
+	Result  json.RawMessage `json:"result,omitempty"`
+	Error   *rpcError       `json:"error,omitempty"`
+}
+
+// rpcRequest is a request or notification the server sends to the client.
+type rpcRequest struct {
+	JSONRPC string `json:"jsonrpc"`
+	ID      string `json:"id,omitempty"`
+	Method  string `json:"method"`
+	Params  any    `json:"params,omitempty"`
 }
 
 type rpcResponse struct {
@@ -146,11 +200,18 @@ const (
 
 // serve handles newline-delimited JSON-RPC messages until in is closed or
 // ctx is cancelled (Ctrl+C, SIGTERM). Requests are handled one at a time, in
-// order.
+// order. Responses to the server's own requests (elicitation) are routed to
+// the call waiting for them, so a tool call can wait for one.
 func (s *mcpServer) serve(ctx context.Context, in io.Reader, out io.Writer) error {
+	s.out = out
+	s.pending = make(map[string]chan rpcMessage)
+	// Requests queue up while a tool call waits for the client; the reader
+	// must keep reading to deliver the response it waits for.
+	s.requests = make(chan []byte, 1024)
+	s.closed = make(chan struct{})
+
 	// Read in a goroutine: a read from stdin blocks until input arrives and
 	// can't be interrupted, so the loop below must not wait on it alone.
-	lines := make(chan []byte)
 	readErr := make(chan error, 1)
 	go func() {
 		scanner := bufio.NewScanner(in)
@@ -160,12 +221,17 @@ func (s *mcpServer) serve(ctx context.Context, in io.Reader, out io.Writer) erro
 			if len(line) == 0 {
 				continue
 			}
+			line = append([]byte(nil), line...)
+			if s.deliver(line) {
+				continue
+			}
 			select {
-			case lines <- append([]byte(nil), line...):
+			case s.requests <- line:
 			case <-ctx.Done():
 				return
 			}
 		}
+		close(s.closed) // no response can arrive any more
 		readErr <- scanner.Err()
 	}()
 
@@ -173,15 +239,94 @@ func (s *mcpServer) serve(ctx context.Context, in io.Reader, out io.Writer) erro
 		select {
 		case <-ctx.Done():
 			return nil
-		case err := <-readErr:
-			return err
-		case line := <-lines:
-			if resp := s.handle(ctx, line); resp != nil {
-				if err := writeJSONLine(out, resp); err != nil {
-					return err
-				}
+		case line := <-s.requests:
+			if err := s.handleLine(ctx, line); err != nil {
+				return err
 			}
+		case err := <-readErr:
+			// Handle what was queued before the input ended.
+			for {
+				select {
+				case line := <-s.requests:
+					if err := s.handleLine(ctx, line); err != nil {
+						return err
+					}
+					continue
+				default:
+				}
+				break
+			}
+			return err
 		}
+	}
+}
+
+func (s *mcpServer) handleLine(ctx context.Context, line []byte) error {
+	if resp := s.handle(ctx, line); resp != nil {
+		return s.write(resp)
+	}
+	return nil
+}
+
+// write sends one message to the client.
+func (s *mcpServer) write(v any) error {
+	s.outMu.Lock()
+	defer s.outMu.Unlock()
+	return writeJSONLine(s.out, v)
+}
+
+// deliver hands a response from the client to the call waiting for it and
+// reports whether line was such a response.
+func (s *mcpServer) deliver(line []byte) bool {
+	var msg rpcMessage
+	if json.Unmarshal(line, &msg) != nil || msg.Method != "" || len(msg.ID) == 0 {
+		return false
+	}
+	var id string
+	if json.Unmarshal(msg.ID, &id) != nil {
+		return false
+	}
+	s.pendMu.Lock()
+	ch := s.pending[id]
+	delete(s.pending, id)
+	s.pendMu.Unlock()
+	if ch == nil {
+		return true // a response nobody waits for any more
+	}
+	ch <- msg
+	return true
+}
+
+// request sends a request to the client and waits for its response.
+func (s *mcpServer) request(ctx context.Context, method string, params any, wait time.Duration) (rpcMessage, error) {
+	s.pendMu.Lock()
+	s.nextID++
+	id := fmt.Sprintf("%s-%d", brand.Name, s.nextID)
+	ch := make(chan rpcMessage, 1)
+	s.pending[id] = ch
+	s.pendMu.Unlock()
+	defer func() {
+		s.pendMu.Lock()
+		delete(s.pending, id)
+		s.pendMu.Unlock()
+	}()
+	if err := s.write(rpcRequest{JSONRPC: "2.0", ID: id, Method: method, Params: params}); err != nil {
+		return rpcMessage{}, err
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case msg := <-ch:
+		if msg.Error != nil {
+			return msg, fmt.Errorf("%s failed: %s", method, msg.Error.Message)
+		}
+		return msg, nil
+	case <-ctx.Done():
+		return rpcMessage{}, ctx.Err()
+	case <-s.closed:
+		return rpcMessage{}, fmt.Errorf("the client closed the connection")
+	case <-timer.C:
+		return rpcMessage{}, fmt.Errorf("no answer to %s within %s", method, wait)
 	}
 }
 
@@ -222,6 +367,11 @@ func (s *mcpServer) handle(ctx context.Context, line []byte) *rpcResponse {
 func (s *mcpServer) initialize(params json.RawMessage) any {
 	var p struct {
 		ProtocolVersion string `json:"protocolVersion"`
+		Capabilities    struct {
+			Elicitation *struct {
+				URL *struct{} `json:"url"`
+			} `json:"elicitation"`
+		} `json:"capabilities"`
 	}
 	_ = json.Unmarshal(params, &p)
 	version := mcpProtocolVersions[0]
@@ -230,8 +380,11 @@ func (s *mcpServer) initialize(params json.RawMessage) any {
 			version = v
 		}
 	}
+	// Revisions are dates, so they compare as strings.
+	s.urlElicitation = version >= mcpURLElicitationVersion && p.Capabilities.Elicitation != nil && p.Capabilities.Elicitation.URL != nil
 	instructions := "Each tool runs one saved HTTP request and returns the masked JSON result. " +
-		"Secrets stay inside " + brand.Name + "; tool arguments only fill placeholders the environment leaves undefined."
+		"Secrets stay inside " + brand.Name + "; tool arguments only fill placeholders the environment leaves undefined. " +
+		"Secret values a request needs on each run are asked from the user directly, never through tool arguments."
 	if s.envName != "" {
 		instructions += " Environment: " + s.envName + "."
 	}
@@ -255,6 +408,10 @@ type mcpTool struct {
 type toolEntry struct {
 	tool mcpTool
 	req  *types.SavedRequest
+	// asked are the fillable placeholders the user is asked for through
+	// elicitation instead of the agent: ask variables and sensitively
+	// named or secret-marked ones.
+	asked []string
 }
 
 // tools lists the exposed requests, sorted by name, with unique tool names.
@@ -284,14 +441,14 @@ func (s *mcpServer) tools(ctx context.Context) ([]toolEntry, error) {
 			sc = runner.ScopesFor(s.db, e, req.Collection, map[string]string{})
 			scopes[req.Collection] = sc
 		}
-		fillable := fillable(ctx, planner, req, sc)
+		args, asked := splitAsked(req, sc, fillable(ctx, planner, req, sc))
 		props := map[string]any{}
-		for _, name := range fillable {
+		for _, name := range args {
 			props[name] = map[string]any{"type": "string", "description": "Value for the {{" + name + "}} placeholder"}
 		}
 		schema := map[string]any{"type": "object", "properties": props, "additionalProperties": false}
-		if len(fillable) > 0 {
-			schema["required"] = fillable
+		if len(args) > 0 {
+			schema["required"] = args
 		}
 		shown := redact.SavedRequest(req)
 		desc := fmt.Sprintf("%s %s (saved request %q", shown.Method, shown.URL, req.Name)
@@ -299,8 +456,11 @@ func (s *mcpServer) tools(ctx context.Context) ([]toolEntry, error) {
 			desc += ", collection " + req.Collection
 		}
 		desc += "). Returns the masked JSON result: status, headers, body, assertions, extracted variables."
+		if len(asked) > 0 {
+			desc += " The user is asked for " + strings.Join(asked, ", ") + " directly on each call; never pass or request those values."
+		}
 		method := strings.ToUpper(req.Method)
-		entries = append(entries, toolEntry{req: req, tool: mcpTool{
+		entries = append(entries, toolEntry{req: req, asked: asked, tool: mcpTool{
 			Name:        uniqueToolName(req.Name, used),
 			Title:       req.Name,
 			Description: desc,
@@ -320,6 +480,24 @@ func (s *mcpServer) tools(ctx context.Context) ([]toolEntry, error) {
 func fillable(ctx context.Context, planner *runner.Runner, req *types.SavedRequest, scopes resolve.Scopes) []string {
 	plan := planner.PlanSavedRequest(ctx, req, scopes)
 	return plan.Result.Problems.Missing()
+}
+
+// splitAsked splits the fillable placeholders of req into tool arguments
+// and those the user is asked for: ask variables, secret-marked and
+// sensitively named ones. Both are sorted as fillable is.
+func splitAsked(req *types.SavedRequest, scopes resolve.Scopes, fillable []string) (args, asked []string) {
+	ask := map[string]bool{}
+	for _, name := range resolve.AskVariables(req) {
+		ask[name] = true
+	}
+	for _, name := range fillable {
+		if ask[name] || scopes.EnvSecrets[name] || scopes.CollectionSecrets[name] || redact.SensitiveName(name) {
+			asked = append(asked, name)
+			continue
+		}
+		args = append(args, name)
+	}
+	return args, asked
 }
 
 func (s *mcpServer) listTools(ctx context.Context) (any, *rpcError) {
@@ -382,7 +560,16 @@ func (s *mcpServer) callTool(ctx context.Context, params json.RawMessage) (any, 
 		args = append(args, "--var", name+"="+value)
 	}
 
-	out, err := s.runRequest(ctx, args)
+	var secrets map[string]string
+	if len(entry.asked) > 0 {
+		values, refusal := s.elicit(ctx, entry.req, entry.asked)
+		if refusal != "" {
+			return toolError(refusal), nil
+		}
+		secrets = values
+	}
+
+	out, err := s.runRequest(ctx, args, secrets)
 	if err != nil {
 		return toolError("running the request failed: " + err.Error()), nil
 	}

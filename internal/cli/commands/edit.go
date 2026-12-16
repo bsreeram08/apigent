@@ -94,13 +94,31 @@ func EditCommand(db storage.DB) *cli.Command {
 				Aliases: []string{"a"},
 				Usage:   "Add assertion (format: 'field=op=value')",
 			},
-		}, authConfigFlags()...),
+			&cli.StringSliceFlag{
+				Name:  "remove-ask",
+				Usage: "Undo --ask NAME",
+			},
+			&cli.StringSliceFlag{
+				Name:  "remove-redact",
+				Usage: "Undo --redact RULE",
+			},
+			&cli.BoolFlag{
+				Name:  "record-body",
+				Usage: "Undo --no-record-body",
+			},
+		}, append(recordFlags(), authConfigFlags()...)...),
 		Action: func(ctx context.Context, c *cli.Command) error {
 			args := c.Args()
 			if args.Len() < 1 {
 				return fmt.Errorf("request name argument is required")
 			}
 			name := args.Get(0)
+			if err := checkRecordFlags(c, askFlag, "remove-ask", redactFlag); err != nil {
+				return err
+			}
+			if c.Bool("record-body") && c.Bool(noRecordBodyFlag) {
+				return cli.Exit("--record-body and --no-record-body cannot be used together", 2)
+			}
 
 			req, err := db.GetRequestByName(name)
 			if err != nil {
@@ -246,6 +264,24 @@ func EditCommand(db storage.DB) *cli.Command {
 				req.Assertions = append(req.Assertions, *assertion)
 				changes = append(changes, fmt.Sprintf("added assertion %s", a))
 			}
+
+			for _, name := range c.StringSlice("remove-ask") {
+				var removed bool
+				if req.Ask, removed = removeString(req.Ask, name); removed {
+					changes = append(changes, "stopped asking "+name)
+				}
+			}
+			for _, rule := range c.StringSlice("remove-redact") {
+				var removed bool
+				if req.RedactResponse, removed = removeString(req.RedactResponse, strings.TrimSpace(rule)); removed {
+					changes = append(changes, "removed redact "+rule)
+				}
+			}
+			if c.Bool("record-body") && req.NoRecordBody {
+				req.NoRecordBody = false
+				changes = append(changes, "response bodies recorded")
+			}
+			changes = append(changes, applyRecordFlags(c, req)...)
 
 			// Update timestamp
 			req.UpdatedAt = time.Now().Unix()

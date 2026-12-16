@@ -43,6 +43,12 @@ type DB interface {
 	// starts with it. It fails with ErrHistoryNotFound or, when several
 	// records match, ErrAmbiguousHistoryID.
 	GetHistoryByID(idOrPrefix string) (*types.ExecutionHistory, error)
+	// DeleteHistory deletes the execution record with exactly this ID. It
+	// fails with ErrHistoryNotFound when there is none.
+	DeleteHistory(id string) error
+	// ClearHistory deletes every execution record of a request and returns
+	// how many were deleted.
+	ClearHistory(requestID string) (int, error)
 	ListFolder(path string) ([]*types.SavedRequest, error)
 	ListFolderRecursive(path string) ([]*types.SavedRequest, error)
 	DeleteFolder(path string) error
@@ -820,6 +826,73 @@ func (db *LMDB) GetHistoryByID(idOrPrefix string) (*types.ExecutionHistory, erro
 		return nil, fmt.Errorf("failed to read history: %w", err)
 	}
 	return MatchHistoryID(candidates, prefix)
+}
+
+// DeleteHistory deletes the execution record with exactly this ID, then
+// compacts the history keys so the record is gone from the files on disk,
+// not only marked deleted.
+func (db *LMDB) DeleteHistory(id string) error {
+	db.mu.Lock()
+	defer db.mu.Unlock()
+	if id == "" {
+		return ErrHistoryIDRequired
+	}
+	needle := []byte(`"id":"` + id + `"`)
+	var key []byte
+	iter := db.DB.NewIterator(util.BytesPrefix([]byte("history:")), nil)
+	for iter.Next() {
+		if !bytes.Contains(iter.Value(), needle) {
+			continue
+		}
+		var history types.ExecutionHistory
+		if err := json.Unmarshal(iter.Value(), &history); err == nil && history.ID == id {
+			key = append([]byte(nil), iter.Key()...)
+			break
+		}
+	}
+	iter.Release()
+	if err := iter.Error(); err != nil {
+		return fmt.Errorf("failed to read history: %w", err)
+	}
+	if key == nil {
+		return fmt.Errorf("%w: %s", ErrHistoryNotFound, id)
+	}
+	if err := db.DB.Delete(key, &opt.WriteOptions{Sync: true}); err != nil {
+		return fmt.Errorf("failed to delete execution record: %w", err)
+	}
+	return db.compactHistory()
+}
+
+// ClearHistory deletes every execution record of a request, then compacts
+// the history keys (see DeleteHistory).
+func (db *LMDB) ClearHistory(requestID string) (int, error) {
+	db.mu.Lock()
+	defer db.mu.Unlock()
+	batch := new(leveldb.Batch)
+	iter := db.DB.NewIterator(util.BytesPrefix([]byte("history:"+requestID+":")), nil)
+	for iter.Next() {
+		batch.Delete(append([]byte(nil), iter.Key()...))
+	}
+	iter.Release()
+	if err := iter.Error(); err != nil {
+		return 0, fmt.Errorf("failed to read history: %w", err)
+	}
+	if batch.Len() == 0 {
+		return 0, nil
+	}
+	if err := db.DB.Write(batch, &opt.WriteOptions{Sync: true}); err != nil {
+		return 0, fmt.Errorf("failed to delete execution records: %w", err)
+	}
+	return batch.Len(), db.compactHistory()
+}
+
+// compactHistory rewrites the history key range, which flushes the write
+// log and drops deleted records from the table files.
+func (db *LMDB) compactHistory() error {
+	if err := db.DB.CompactRange(*util.BytesPrefix([]byte("history:"))); err != nil {
+		return fmt.Errorf("records deleted, but compacting the database failed: %w", err)
+	}
+	return nil
 }
 
 func (db *LMDB) ListFolder(path string) ([]*types.SavedRequest, error) {

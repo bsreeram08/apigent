@@ -189,6 +189,36 @@ func (db *DB) GetHistoryByID(idOrPrefix string) (*types.ExecutionHistory, error)
 	return &copy, nil
 }
 
+// DeleteHistory deletes the record with exactly this ID, as in LMDB.
+func (db *DB) DeleteHistory(id string) error {
+	db.mu.Lock()
+	defer db.mu.Unlock()
+	for i, h := range db.history {
+		if h.ID == id {
+			db.history = append(db.history[:i], db.history[i+1:]...)
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: %s", storage.ErrHistoryNotFound, id)
+}
+
+// ClearHistory deletes every record of a request, as in LMDB.
+func (db *DB) ClearHistory(requestID string) (int, error) {
+	db.mu.Lock()
+	defer db.mu.Unlock()
+	kept := db.history[:0]
+	n := 0
+	for _, h := range db.history {
+		if h.RequestID == requestID {
+			n++
+			continue
+		}
+		kept = append(kept, h)
+	}
+	db.history = kept
+	return n, nil
+}
+
 func (db *DB) ListFolder(path string) ([]*types.SavedRequest, error) {
 	return db.filterRequests(func(req *types.SavedRequest) bool {
 		return req.Folder == path

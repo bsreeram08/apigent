@@ -28,6 +28,10 @@ _Avoid_: substitution, templating, rendering
 **Resolution problem**:
 A reason a saved request cannot be resolved: a missing variable, a leftover placeholder inside a value, a badly typed value, or an unknown dynamic function.
 
+**Ask variable**:
+A placeholder whose value is asked from a person on every run (`--ask NAME` or `{{NAME:ask}}`), never taken from or written to an environment or collection, and masked in execution records. An agent cannot set one; through `apigent mcp` the user enters it via URL elicitation.
+_Avoid_: prompt variable, one-time secret
+
 **Alias**:
 An environment value that refers to another key of the same environment (`API_KEY={{SA_KEY}}`).
 
@@ -38,6 +42,9 @@ Resolving a saved request and showing the result without sending it.
 
 **Persist**:
 Writing variables extracted from a response, or set by a script, back to their variable origin.
+
+**Execution record**:
+What `history`, `diag`, `timeline` and `diff` read: one run of a saved request as sent and received, with secrets, ask variables and the request's redacted response values masked before it is saved.
 
 ### Agents
 

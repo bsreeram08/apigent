@@ -119,6 +119,22 @@ func (db *LazyDB) GetHistoryByID(idOrPrefix string) (*types.ExecutionHistory, er
 	return result, err
 }
 
+func (db *LazyDB) DeleteHistory(id string) error {
+	return db.withDB(func(lmdb *LMDB) error {
+		return lmdb.DeleteHistory(id)
+	})
+}
+
+func (db *LazyDB) ClearHistory(requestID string) (int, error) {
+	var n int
+	err := db.withDB(func(lmdb *LMDB) error {
+		var innerErr error
+		n, innerErr = lmdb.ClearHistory(requestID)
+		return innerErr
+	})
+	return n, err
+}
+
 func (db *LazyDB) ListFolder(path string) ([]*types.SavedRequest, error) {
 	var result []*types.SavedRequest
 	err := db.withDB(func(lmdb *LMDB) error {
