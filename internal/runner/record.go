@@ -68,27 +68,28 @@ func (a Attempt) Record() *types.ExecutionHistory {
 		rec.BodyNotRecorded = true
 	}
 	redacted := a.responseValues()
-	// Per-run values (ask variables, values typed at a hidden prompt) are
-	// kept out of the stored response too, in case the server echoes them.
-	if perRun := a.perRunValues(); len(perRun) > 0 {
-		rec.Response = redact.Replace(rec.Response, perRun)
-		if rec.ResponseHeaders != nil {
-			headers := make(map[string][]string, len(rec.ResponseHeaders))
-			for key, values := range rec.ResponseHeaders {
-				masked := make([]string, len(values))
-				for i, v := range values {
-					masked[i] = redact.Replace(v, perRun)
-				}
-				headers[key] = masked
-			}
-			rec.ResponseHeaders = headers
-		}
-	}
 	if len(a.Saved.RedactResponse) > 0 && a.Response != nil {
 		var body string
 		body, rec.ResponseHeaders, _ = redact.Response(rec.Response, rec.ResponseHeaders, a.Saved.RedactResponse)
 		if !rec.BodyNotRecorded {
 			rec.Response = body
+		}
+	}
+	// Every other copy of a redacted value, or of a per-run value (an ask
+	// variable, a value typed at a hidden prompt) the server echoes, is
+	// masked too: redact.Execution leaves response bodies as received.
+	if mask := append(a.perRunValues(), redacted...); len(mask) > 0 {
+		rec.Response = redact.Replace(rec.Response, mask)
+		if rec.ResponseHeaders != nil {
+			headers := make(map[string][]string, len(rec.ResponseHeaders))
+			for key, values := range rec.ResponseHeaders {
+				masked := make([]string, len(values))
+				for i, v := range values {
+					masked[i] = redact.Replace(v, mask)
+				}
+				headers[key] = masked
+			}
+			rec.ResponseHeaders = headers
 		}
 	}
 
@@ -120,12 +121,16 @@ func (a Attempt) secrets() []string {
 }
 
 // perRunValues are the values of a's ask variables and of the CLI values
-// marked secret (typed at a hidden prompt or passed on stdin).
+// marked secret (typed at a hidden prompt or passed on stdin), both as the
+// request was resolved and as they stand after the attempt: an extraction
+// or script may have overwritten one after the original was sent.
 func (a Attempt) perRunValues() []string {
 	var values []string
-	for key, v := range resolve.Vars(a.Scopes) {
-		if (a.Scopes.Ask[key] || (v.Origin == resolve.OriginCLI && a.Scopes.CLISecrets[key])) && v.Value != "" {
-			values = append(values, v.Value)
+	for _, vars := range []map[string]resolve.Var{a.Vars, resolve.Vars(a.Scopes)} {
+		for key, v := range vars {
+			if (a.Scopes.Ask[key] || (v.Origin == resolve.OriginCLI && a.Scopes.CLISecrets[key])) && v.Value != "" {
+				values = append(values, v.Value)
+			}
 		}
 	}
 	return values

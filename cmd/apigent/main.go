@@ -67,9 +67,8 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	if err := requireNamedProject(proj, os.Args); err != nil {
-		return err
-	}
+	// Reported by the app (below), so agent mode prints it as JSON.
+	projectErr := requireNamedProject(proj, os.Args)
 	var db storage.DB = baseDB
 	if proj != nil {
 		db = storage.NewProjectDB(baseDB, storage.NewFileStore(proj))
@@ -113,6 +112,11 @@ func run() error {
 	}
 	agent := commands.AgentRequested(args)
 	app.ExitErrHandler = commands.ExitErrHandler(agent)
+	if projectErr != nil {
+		app.Before = func(ctx context.Context, _ *cli.Command) (context.Context, error) {
+			return ctx, projectErr
+		}
+	}
 	if agent {
 		commands.QuietUsageErrors(app)
 	}
