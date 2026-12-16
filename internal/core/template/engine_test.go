@@ -511,6 +511,9 @@ func TestJWTClaim(t *testing.T) {
 	if got, issues := Fill(`{{$jwt(TOKEN).sub}}`, map[string]string{"TOKEN": tok}, DynamicKeep); got != "u-1" || len(issues) != 0 {
 		t.Fatalf("a dry run should fill $jwt too: %q %v", got, issues)
 	}
+	if _, err := Substitute(`{{$jwt(TOKEN).sub}}`, map[string]string{"TOKEN": fakeJWT(`{"sub":"{{ACCOUNT_ID}}"}`), "ACCOUNT_ID": "a"}); err == nil || !strings.Contains(err.Error(), "{{ACCOUNT_ID}}") {
+		t.Fatalf("a placeholder inside a claim must be a problem, got %v", err)
+	}
 	if _, err := Substitute(`{{$jwt(TOKEN).sub}}`, nil); err == nil || !strings.Contains(err.Error(), "TOKEN") {
 		t.Fatalf("missing TOKEN should be reported, got %v", err)
 	}

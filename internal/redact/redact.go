@@ -64,6 +64,11 @@ func Literal(value string) bool {
 // minSecretLen is the shortest value Replace masks inside free text.
 const minSecretLen = 4
 
+// MinSecretLen is the shortest secret Replace can keep out of free text.
+// Shorter values would be left in place, so callers that promise to mask a
+// value refuse shorter ones.
+const MinSecretLen = minSecretLen
+
 func Replace(s string, secrets []string) string {
 	for _, secret := range bySize(secrets) {
 		s = strings.ReplaceAll(s, secret, Mask)

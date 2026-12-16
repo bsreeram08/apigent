@@ -126,8 +126,16 @@ func (in *runInput) scopes(db storage.DB, runEnv *env.Environment, collection st
 }
 
 // check refuses, in agent mode, --var values for the ask variables of req:
-// those are typed by a person, never supplied by an agent.
+// those are typed by a person, never supplied by an agent. In every mode it
+// refuses ask values too short to be masked in records.
 func (in *runInput) check(c *cli.Command, req *types.SavedRequest) error {
+	for _, name := range resolve.AskVariables(req) {
+		if v, ok := in.vars[name]; ok {
+			if err := checkAskValue(name, v); err != nil {
+				return err
+			}
+		}
+	}
 	if !in.agent {
 		return nil
 	}
@@ -219,9 +227,23 @@ func (in *runInput) ask(ctx context.Context, name string, hidden, everyRun bool)
 	if value == "" {
 		return fmt.Errorf("no value entered for %s", name)
 	}
+	if everyRun {
+		if err := checkAskValue(name, value); err != nil {
+			return err
+		}
+	}
 	in.vars[name] = value
 	if hidden {
 		in.secret[name] = true
+	}
+	return nil
+}
+
+// checkAskValue refuses a value for ask variable name that is too short to
+// be masked wherever it appears in an execution record.
+func checkAskValue(name, value string) error {
+	if len(value) < redact.MinSecretLen {
+		return fmt.Errorf("%s is shorter than %d characters, too short to keep out of execution records; nothing was sent", name, redact.MinSecretLen)
 	}
 	return nil
 }

@@ -42,6 +42,16 @@ func (r *resolver) jwt(match, inner string) string {
 		}
 		return match
 	}
+	// A claim is a value like any other: it is not filled again, and a
+	// placeholder inside it is a resolution problem.
+	if r.strict {
+		if nested := templatePattern.FindAllString(value, -1); len(nested) > 0 {
+			for _, p := range nested {
+				r.add(Issue{Kind: IssueLeftover, Name: m[1], Message: fmt.Sprintf("claim %s of %q contains unresolved placeholder %s", m[2], m[1], p)})
+			}
+			return match
+		}
+	}
 	return value
 }
 

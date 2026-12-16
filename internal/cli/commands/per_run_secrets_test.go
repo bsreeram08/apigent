@@ -405,3 +405,24 @@ func TestEnvUnsetTakesPositionalKeysAndDeleteTakesYes(t *testing.T) {
 		t.Fatal("dev should be deleted")
 	}
 }
+
+func TestAskValueTooShortToMaskIsRefused(t *testing.T) {
+	db, envs, seen := serviceAccountFixture(t)
+	fakeRunPrompt(t, map[string]string{"CG_TOKEN": "123"})
+	var err error
+	captureStreams(t, func() {
+		err = RunCommand(db, envs).Run(context.Background(), []string{"run", "cg create service account", "--env", "dev", "--var", "MERCHANT_ID=m"})
+	})
+	if err == nil || !strings.Contains(err.Error(), "too short") {
+		t.Fatalf("want a refusal, got %v", err)
+	}
+	captureStreams(t, func() {
+		err = RunCommand(db, envs).Run(context.Background(), []string{"run", "cg create service account", "--env", "dev", "--var", "MERCHANT_ID=m", "--var", "CG_TOKEN=123"})
+	})
+	if err == nil || !strings.Contains(err.Error(), "too short") {
+		t.Fatalf("want a refusal for --var, got %v", err)
+	}
+	if len(*seen) != 0 {
+		t.Fatal("nothing may be sent")
+	}
+}

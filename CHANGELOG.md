@@ -5,7 +5,7 @@
 ### Added
 
 - `run` asks for placeholders nothing fills when it runs on a terminal, without echo for secret or secret-looking names. With `--no-input`, `--json`, `--agent` or without a terminal it fails as before.
-- Ask variables: `save --ask NAME` or `{{NAME:ask}}`. The value is asked on every run, never taken from or written to an environment or collection, and masked in execution records. Agent mode refuses `--var` for one.
+- Ask variables: `save --ask NAME` or `{{NAME:ask}}`. The value is asked on every run, never taken from or written to an environment or collection, and masked in execution records. Values shorter than 4 characters are refused, because they can't be masked reliably. Agent mode refuses `--var` for one.
 - `apigent mcp` asks the user for ask variables and secret-like placeholders through MCP URL elicitation (protocol 2025-11-25): a one-time page on 127.0.0.1 that sends the values to apigent, not to the model. They are no longer tool arguments. Clients without URL elicitation get a refusal naming the terminal command.
 - `save --redact jsonpath:<path>|header:<name>` and `--no-record-body` keep response values out of execution records (history, `diag`, `timeline`, `diff`); the live response is still printed once. `edit` gains `--remove-ask`, `--remove-redact` and `--record-body`.
 - `history delete <id>...` and `history clear <request>` (asks on a terminal, otherwise needs `--yes`).
