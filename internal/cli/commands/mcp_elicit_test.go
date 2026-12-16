@@ -257,3 +257,16 @@ func TestMCPDeclinedElicitationRunsNothing(t *testing.T) {
 		t.Fatal("the page must stop after a decline")
 	}
 }
+
+func TestSecretArgName(t *testing.T) {
+	for name, want := range map[string]bool{
+		"API_KEY": true, "API_SECRET": true, "adminToken": true, "authToken": true, "SA_KEY": true,
+		"LOGIN_PASSWORD": true, "MPP_CLIENT_SECRET": true, "pmKey": true, "TOKEN": true, "token": true,
+		"KEY_ID": false, "KEY_NAME": false, "tokenId": false, "tokenize": false,
+		"enforcedTokenisation": false, "USER_ID": false, "MERCHANT_ID": false, "keyword": false,
+	} {
+		if got := secretArgName(name); got != want {
+			t.Errorf("secretArgName(%q) = %v, want %v", name, got, want)
+		}
+	}
+}

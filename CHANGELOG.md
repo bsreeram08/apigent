@@ -15,7 +15,7 @@
 ### Changed
 
 - `--project-dir` or `APIGENT_PROJECT_DIR` naming a directory without `.apigent/` is an error (exit 1) instead of silently using the global library. Run `apigent init --project-dir <dir>` first.
-- `apigent mcp`: a fillable placeholder with a secret-like name (`*token*`, `*key*`, `*password*`, ...) is no longer a tool argument. Through a client without URL elicitation, such a tool now returns a refusal; define the value in the environment or run the request in a terminal.
+- `apigent mcp`: a fillable placeholder whose name ends in token, key, secret or password (`API_KEY`, `adminToken`, `LOGIN_PASSWORD`; not `KEY_ID` or `tokenId`) is no longer a tool argument: the user is asked for it through URL elicitation. Through a client without URL elicitation, such a tool now returns a refusal; define the value in the environment or run the request in a terminal.
 - Values typed at a hidden prompt are masked in the stored response body and headers too, in case the server echoes them.
 
 ## [v0.9.4] - 2026-12-16

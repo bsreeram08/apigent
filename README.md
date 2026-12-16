@@ -160,7 +160,7 @@ apigent run "create service account" --var MERCHANT_ID=m-42
 - On a terminal, `run` asks for any placeholder nothing fills, hidden when the variable is secret or its name looks like one (`*token*`, `*key*`, `*password*`). With `--no-input`, `--json`, `--agent` or a pipe it fails as before.
 - `--redact jsonpath:$.data.password` (also `[n]`, `[*]`, `.*`) or `--redact header:Set-Cookie` masks a response value in history, `diag`, `timeline` and `diff`; it is printed once on stdout (masked in agent mode). `--no-record-body` keeps the whole response body out of records. `edit` has `--remove-ask`, `--remove-redact` and `--record-body`.
 - `apigent history delete <id>` and `apigent history clear <request> --yes` remove records.
-- In agent mode `--var` cannot set an ask variable. In `apigent mcp`, ask variables and secret-like placeholders are not tool arguments: the server asks the user on a one-time page on `127.0.0.1` through MCP URL elicitation (protocol 2025-11-25), so the value never reaches the model. A client without URL elicitation gets a refusal that names the terminal command instead.
+- In agent mode `--var` cannot set an ask variable. In `apigent mcp`, ask variables and placeholders named like secrets (ending in token, key, secret or password, such as `API_KEY` or `adminToken`) are not tool arguments: the server asks the user on a one-time page on `127.0.0.1` through MCP URL elicitation (protocol 2025-11-25), so the value never reaches the model. A client without URL elicitation gets a refusal that names the terminal command instead.
 - `{{$jwt(TOKEN).sub}}` fills in a claim of the JWT in `TOKEN` (the signature is not checked).
 
 ### Placeholders

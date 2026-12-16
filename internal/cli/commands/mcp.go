@@ -491,13 +491,43 @@ func splitAsked(req *types.SavedRequest, scopes resolve.Scopes, fillable []strin
 		ask[name] = true
 	}
 	for _, name := range fillable {
-		if ask[name] || scopes.EnvSecrets[name] || scopes.CollectionSecrets[name] || redact.SensitiveName(name) {
+		if ask[name] || scopes.EnvSecrets[name] || scopes.CollectionSecrets[name] || secretArgName(name) {
 			asked = append(asked, name)
 			continue
 		}
 		args = append(args, name)
 	}
 	return args, asked
+}
+
+// secretWords are the last words of names that hold a secret: API_KEY,
+// adminToken, DB_PASSWORD, MPP_CLIENT_SECRET.
+var secretWords = map[string]bool{
+	"token": true, "key": true, "apikey": true, "secret": true, "password": true,
+	"passwd": true, "pwd": true, "passphrase": true, "credential": true, "credentials": true,
+}
+
+// secretArgName reports whether a placeholder name ends in a word that
+// names a secret. Only the last word counts, so KEY_ID, KEY_NAME, tokenId
+// and tokenize stay ordinary tool arguments.
+func secretArgName(name string) bool {
+	words := strings.FieldsFunc(camelToSnake(name), func(r rune) bool { return r == '_' || r == '-' || r == '.' })
+	return len(words) > 0 && secretWords[strings.ToLower(words[len(words)-1])]
+}
+
+// camelToSnake puts an underscore before each upper-case letter that
+// follows a lower-case letter or digit: adminToken -> admin_Token.
+func camelToSnake(name string) string {
+	var b strings.Builder
+	for i, r := range name {
+		if i > 0 && r >= 'A' && r <= 'Z' {
+			if prev := name[i-1]; (prev >= 'a' && prev <= 'z') || (prev >= '0' && prev <= '9') {
+				b.WriteByte('_')
+			}
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 func (s *mcpServer) listTools(ctx context.Context) (any, *rpcError) {
