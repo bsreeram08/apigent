@@ -181,8 +181,14 @@ func persistedOutputOf(summary *runner.PersistSummary) *persistedOutput {
 }
 
 // executionOutput builds the output object of execution from its record.
+// Outside agent mode the body is the one received, so values the record
+// keeps out (redact rules, --no-record-body) are printed once.
 func executionOutput(execution *runner.SingleRequestExecution, rec *types.ExecutionHistory, strict bool) runOutput {
-	return runOutputOf(rec, execution.Result.Problems, execution.Result.ExtractedVars, execution.Secrets(), strict)
+	out := runOutputOf(rec, execution.Result.Problems, execution.Result.ExtractedVars, execution.Secrets(), strict)
+	if !strict && execution.Response != nil {
+		out.Body = jsonBody(string(execution.Response.Body))
+	}
+	return out
 }
 
 // skippedOutput is the output object of an execution a script or run_if

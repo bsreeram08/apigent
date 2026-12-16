@@ -63,6 +63,35 @@ func (a Attempt) Record() *types.ExecutionHistory {
 		rec.ResponseHeaders = resp.Headers
 	}
 
+	if a.Saved.NoRecordBody {
+		rec.Response = ""
+		rec.BodyNotRecorded = true
+	}
+	redacted := a.responseValues()
+	// Per-run values (ask variables, values typed at a hidden prompt) are
+	// kept out of the stored response too, in case the server echoes them.
+	if perRun := a.perRunValues(); len(perRun) > 0 {
+		rec.Response = redact.Replace(rec.Response, perRun)
+		if rec.ResponseHeaders != nil {
+			headers := make(map[string][]string, len(rec.ResponseHeaders))
+			for key, values := range rec.ResponseHeaders {
+				masked := make([]string, len(values))
+				for i, v := range values {
+					masked[i] = redact.Replace(v, perRun)
+				}
+				headers[key] = masked
+			}
+			rec.ResponseHeaders = headers
+		}
+	}
+	if len(a.Saved.RedactResponse) > 0 && a.Response != nil {
+		var body string
+		body, rec.ResponseHeaders, _ = redact.Response(rec.Response, rec.ResponseHeaders, a.Saved.RedactResponse)
+		if !rec.BodyNotRecorded {
+			rec.Response = body
+		}
+	}
+
 	rec.Error = a.Error
 	rec.FailurePhase = a.FailurePhase
 	// A non-2xx status is a failure unless an assertion expected it.
@@ -81,7 +110,7 @@ func (a Attempt) Record() *types.ExecutionHistory {
 	}
 	sort.Slice(rec.Vars, func(i, j int) bool { return rec.Vars[i].Name < rec.Vars[j].Name })
 
-	redact.Execution(rec, a.secrets())
+	redact.Execution(rec, append(a.secrets(), redacted...))
 	return rec
 }
 
@@ -90,9 +119,32 @@ func (a Attempt) secrets() []string {
 	return append(redact.ScopeSecrets(a.Scopes, a.Updates), redact.SavedRequestSecrets(a.Saved)...)
 }
 
+// perRunValues are the values of a's ask variables and of the CLI values
+// marked secret (typed at a hidden prompt or passed on stdin).
+func (a Attempt) perRunValues() []string {
+	var values []string
+	for key, v := range resolve.Vars(a.Scopes) {
+		if (a.Scopes.Ask[key] || (v.Origin == resolve.OriginCLI && a.Scopes.CLISecrets[key])) && v.Value != "" {
+			values = append(values, v.Value)
+		}
+	}
+	return values
+}
+
+// responseValues are the response values the saved request's redact rules
+// select (see redact.Response).
+func (a Attempt) responseValues() []string {
+	if len(a.Saved.RedactResponse) == 0 || a.Response == nil {
+		return nil
+	}
+	_, _, values := redact.Response(string(a.Response.Body), a.Response.Headers, a.Saved.RedactResponse)
+	return values
+}
+
 // Secrets returns the secret values of e: the values its execution record
-// masks (see Attempt.Record), for masking other output of the same
-// execution, such as the response body.
+// masks (see Attempt.Record), including the response values its redact
+// rules select, for masking other output of the same execution, such as the
+// response body in agent mode.
 func (e *SingleRequestExecution) Secrets() []string {
 	if e == nil || e.saved == nil {
 		return nil
@@ -101,7 +153,8 @@ func (e *SingleRequestExecution) Secrets() []string {
 	if e.Result != nil {
 		updates = e.Result.DirtyVars
 	}
-	return Attempt{Saved: e.saved, Scopes: e.scopes, Updates: updates}.secrets()
+	a := Attempt{Saved: e.saved, Scopes: e.scopes, Updates: updates, Response: e.Response}
+	return append(a.secrets(), a.responseValues()...)
 }
 
 // AssertionRecords converts assertion results for an execution record.

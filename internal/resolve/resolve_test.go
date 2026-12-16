@@ -498,3 +498,42 @@ func (stubHandler) Apply(req *client.Request, params map[string]string) error {
 	req.Headers = append(req.Headers, client.Header{Key: "X-Stub", Value: params["token"]})
 	return nil
 }
+
+func TestAskVariablesIgnoreStoredValues(t *testing.T) {
+	req := &types.SavedRequest{
+		URL:     "{{base}}/x",
+		Headers: []types.Header{{Key: "Authorization", Value: "Bearer {{tok:ask}}"}},
+		Body:    `{"pin":"{{pin}}"}`,
+		Ask:     []string{"pin"},
+	}
+	if got := AskVariables(req); !reflect.DeepEqual(got, []string{"pin", "tok"}) {
+		t.Fatalf("AskVariables = %v", got)
+	}
+	s := Scopes{
+		Env:        map[string]string{"base": "https://x.test", "tok": "env-tok", "pin": "env-pin"},
+		Collection: map[string]string{"tok": "coll-tok"},
+	}
+	_, problems := Resolve(req, s, Options{})
+	if got := problems.Missing(); !reflect.DeepEqual(got, []string{"tok", "pin"}) && !reflect.DeepEqual(got, []string{"pin", "tok"}) {
+		t.Fatalf("stored values must not fill ask variables, missing = %v", got)
+	}
+
+	s.CLI = map[string]string{"tok": "cli-tok", "pin": "1234"}
+	got, problems := Resolve(req, s, Options{})
+	if problems != nil {
+		t.Fatalf("unexpected problems: %v", problems)
+	}
+	if got.Request.Headers[0].Value != "Bearer cli-tok" || got.Request.Body != `{"pin":"1234"}` {
+		t.Fatalf("got %+v", got.Request)
+	}
+	if !got.Vars["tok"].Secret || !got.Vars["pin"].Secret || got.Vars["base"].Secret {
+		t.Fatalf("ask variables must be secret: %+v", got.Vars)
+	}
+}
+
+func TestCLISecretsAreSecret(t *testing.T) {
+	vars := Vars(Scopes{CLI: map[string]string{"a": "1", "b": "2"}, CLISecrets: map[string]bool{"b": true}})
+	if vars["a"].Secret || !vars["b"].Secret {
+		t.Fatalf("got %+v", vars)
+	}
+}

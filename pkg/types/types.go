@@ -67,16 +67,26 @@ type SavedRequest struct {
 	PreScript    string      `json:"pre_script,omitempty"`
 	PostScript   string      `json:"post_script,omitempty"`
 	RunIf        string      `json:"run_if,omitempty"`
-	Folder       string      `json:"folder,omitempty"`
-	Protocol     string      `json:"protocol,omitempty"`
-	SortOrder    int         `json:"sort_order"`
-	CreatedAt    int64       `json:"created_at"`
-	UpdatedAt    int64       `json:"updated_at"`
+	// Ask names the ask variables: placeholders whose value is asked on
+	// every run and never read from or written to an environment or
+	// collection. Placeholders written {{name:ask}} are ask variables too.
+	Ask []string `json:"ask,omitempty"`
+	// RedactResponse are rules ("jsonpath:<expr>", "header:<name>") naming
+	// response values that are masked in execution records.
+	RedactResponse []string `json:"redact_response,omitempty"`
+	// NoRecordBody keeps the response body out of execution records.
+	NoRecordBody bool   `json:"no_record_body,omitempty"`
+	Folder       string `json:"folder,omitempty"`
+	Protocol     string `json:"protocol,omitempty"`
+	SortOrder    int    `json:"sort_order"`
+	CreatedAt    int64  `json:"created_at"`
+	UpdatedAt    int64  `json:"updated_at"`
 }
 
 // ExecutionHistory is an execution record: one attempt to run a saved
 // request, successful or not. Request fields and variable values are stored
-// with secrets already masked; the response body is stored as received.
+// with secrets already masked; the response body is stored as received,
+// apart from the values the saved request's RedactResponse rules mask.
 // Records written before v0.6 only have the fields up to Timestamp.
 type ExecutionHistory struct {
 	ID         string `json:"id"`
@@ -103,6 +113,9 @@ type ExecutionHistory struct {
 	// "status" for a non-2xx response).
 	Error        string `json:"error,omitempty"`
 	FailurePhase string `json:"failure_phase,omitempty"`
+	// BodyNotRecorded is set when the saved request keeps response bodies
+	// out of its records (NoRecordBody); Response is then empty.
+	BodyNotRecorded bool `json:"body_not_recorded,omitempty"`
 	// StatusAsserted is set when an assertion checked the status, so a
 	// non-2xx status the request expected is not a failure.
 	StatusAsserted bool              `json:"status_asserted,omitempty"`

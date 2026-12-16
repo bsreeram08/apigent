@@ -67,6 +67,9 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	if err := requireNamedProject(proj, os.Args); err != nil {
+		return err
+	}
 	var db storage.DB = baseDB
 	if proj != nil {
 		db = storage.NewProjectDB(baseDB, storage.NewFileStore(proj))
@@ -209,6 +212,28 @@ func firstCommand(args []string) string {
 		}
 	}
 	return ""
+}
+
+// requireNamedProject fails when --project-dir (or APIGENT_PROJECT_DIR)
+// names a directory without a project: requests and environments would
+// otherwise go to the global library without a word. init, which creates
+// the project, and commands that touch no data are let through.
+func requireNamedProject(proj *project.Project, args []string) error {
+	if proj != nil {
+		return nil
+	}
+	switch firstCommand(args) {
+	case "", "init", "help", "h", "docs", "completion", "update":
+		return nil
+	}
+	dir, source := projectDirFromArgs(args), "--project-dir"
+	if dir == "" {
+		dir, source = brand.Getenv("PROJECT_DIR"), project.EnvProjectDir
+	}
+	if dir == "" {
+		return nil
+	}
+	return fmt.Errorf("%s %s has no %s directory, so nothing would be stored there; create the project with: %s init --project-dir %s", source, dir, project.DirName, brand.Name, dir)
 }
 
 func projectDirFromArgs(args []string) string {

@@ -393,7 +393,10 @@ func writeDiag(out io.Writer, rec *types.ExecutionHistory, cmp *diagComparison, 
 				w.line("  %s: %s", key, value)
 			}
 		}
-		if rec.Response != "" {
+		if rec.BodyNotRecorded {
+			w.line("")
+			w.line("  (body not recorded: the request is saved with --no-record-body)")
+		} else if rec.Response != "" {
 			w.line("")
 			body := prettyBody(rec.Response)
 			if !full && len(body) > diagBodyLimit {

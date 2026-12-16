@@ -19,24 +19,41 @@ var substitutePattern = regexp.MustCompile(`"\{\{([^{}"]+:(?:num|bool|raw))\}\}"
 // jsonNumberPattern matches a JSON number literal.
 var jsonNumberPattern = regexp.MustCompile(`^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$`)
 
-// Placeholder types supported via the {{name:type}} suffix.
+// Placeholder types supported via the {{name:type}} suffix. "ask" is not a
+// type: it marks an ask variable, whose value is inserted verbatim.
 const (
 	typeNum  = "num"
 	typeBool = "bool"
 	typeRaw  = "raw"
+	typeAsk  = "ask"
 )
 
 // parsePlaceholder splits the inner text of a placeholder into its base
-// variable name and optional type suffix (num, bool, raw). An unknown suffix
-// is treated as part of the name.
+// variable name and optional type suffix (num, bool, raw, ask). An unknown
+// suffix is treated as part of the name.
 func parsePlaceholder(inner string) (name, typ string) {
 	if i := strings.LastIndex(inner, ":"); i > 0 {
 		switch inner[i+1:] {
-		case typeNum, typeBool, typeRaw:
+		case typeNum, typeBool, typeRaw, typeAsk:
 			return inner[:i], inner[i+1:]
 		}
 	}
 	return inner, ""
+}
+
+// AskNames returns the variables of the {{name:ask}} placeholders in s, in
+// order of appearance, without duplicates.
+func AskNames(s string) []string {
+	var names []string
+	seen := make(map[string]bool)
+	for _, match := range templatePattern.FindAllStringSubmatch(s, -1) {
+		name, typ := parsePlaceholder(match[1])
+		if typ == typeAsk && !seen[name] {
+			seen[name] = true
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 // BaseName returns the variable name of a placeholder's inner text with any
@@ -112,6 +129,10 @@ func (r *resolver) substitute(s string) string {
 			inner = match[3 : len(match)-3]
 		}
 
+		// $jwt reads a variable, so it is filled like one in every mode.
+		if strings.HasPrefix(inner, jwtPrefix) {
+			return r.jwt(match, inner)
+		}
 		if r.dynamic != DynamicOff && strings.HasPrefix(inner, "$") {
 			if r.dynamic == DynamicKeep {
 				return match

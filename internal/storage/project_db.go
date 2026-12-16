@@ -152,6 +152,14 @@ func (db *ProjectDB) GetHistoryByID(idOrPrefix string) (*types.ExecutionHistory,
 	return db.base.GetHistoryByID(idOrPrefix)
 }
 
+func (db *ProjectDB) DeleteHistory(id string) error {
+	return db.base.DeleteHistory(id)
+}
+
+func (db *ProjectDB) ClearHistory(requestID string) (int, error) {
+	return db.base.ClearHistory(requestID)
+}
+
 func (db *ProjectDB) ListFolder(path string) ([]*types.SavedRequest, error) {
 	requests, err := db.ListRequests(nil)
 	if err != nil {

@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"bufio"
 	"context"
 	"fmt"
 	"os"
@@ -18,6 +19,10 @@ func HistoryCommand(db storage.DB) *cli.Command {
 		Name:    "history",
 		Aliases: []string{"hist", "h"},
 		Usage:   "Show execution history for a request",
+		Commands: []*cli.Command{
+			historyDeleteCommand(db),
+			historyClearCommand(db),
+		},
 		Flags: []cli.Flag{
 			&cli.IntFlag{
 				Name:    "limit",
@@ -82,7 +87,9 @@ func HistoryCommand(db storage.DB) *cli.Command {
 					fmt.Printf("│       ERROR: %s\n", h.Error)
 				}
 
-				if h.Response != "" {
+				if h.BodyNotRecorded {
+					fmt.Println("│       RESP: (body not recorded)")
+				} else if h.Response != "" {
 					preview := h.Response
 					if len(preview) > 60 {
 						preview = preview[:60] + "..."
@@ -138,4 +145,106 @@ func formatBytes(bytes int64) string {
 		return fmt.Sprintf("%.1fKB", float64(bytes)/1024)
 	}
 	return fmt.Sprintf("%.1fMB", float64(bytes)/(1024*1024))
+}
+
+// historyConfirmIsInteractive reports whether history clear may ask for
+// confirmation; replaced in tests.
+var historyConfirmIsInteractive = func() bool {
+	return saveStdinIsTerminal()
+}
+
+// historyResult is the JSON output of history delete and history clear.
+type historyResult struct {
+	OK      bool     `json:"ok"`
+	Request string   `json:"request,omitempty"`
+	Deleted []string `json:"deleted"`
+}
+
+func historyDeleteCommand(db storage.DB) *cli.Command {
+	return &cli.Command{
+		Name:      "delete",
+		Aliases:   []string{"rm"},
+		Usage:     "Delete execution records by id",
+		ArgsUsage: "<id> [id...]",
+		Flags: []cli.Flag{
+			&cli.BoolFlag{Name: "json", Aliases: []string{"j"}, Usage: "JSON output"},
+		},
+		Action: jsonAction(func(ctx context.Context, c *cli.Command) error {
+			if c.Args().Len() < 1 {
+				return cli.Exit("execution id is required: apigent history delete <id> (ids are in: apigent history <request>)", 2)
+			}
+			// Look every id up first, so a typo deletes nothing.
+			var records []*types.ExecutionHistory
+			for _, id := range c.Args().Slice() {
+				rec, err := db.GetHistoryByID(id)
+				if err != nil {
+					return err
+				}
+				records = append(records, rec)
+			}
+			out := historyResult{OK: true, Deleted: []string{}}
+			for _, rec := range records {
+				if err := db.DeleteHistory(rec.ID); err != nil {
+					return fmt.Errorf("failed to delete %s: %w", rec.ShortID(), err)
+				}
+				out.Deleted = append(out.Deleted, rec.ID)
+				if !jsonOutput(c) {
+					fmt.Printf("✓ Deleted execution %s (%s)\n", rec.ShortID(), rec.RequestName)
+				}
+			}
+			if jsonOutput(c) {
+				return writeJSONLine(os.Stdout, out)
+			}
+			return nil
+		}),
+	}
+}
+
+func historyClearCommand(db storage.DB) *cli.Command {
+	return &cli.Command{
+		Name:      "clear",
+		Usage:     "Delete every execution record of a request",
+		ArgsUsage: "<request>",
+		Flags: []cli.Flag{
+			&cli.BoolFlag{Name: "yes", Aliases: []string{"y", "force"}, Usage: "Delete without asking"},
+			&cli.BoolFlag{Name: "json", Aliases: []string{"j"}, Usage: "JSON output"},
+		},
+		Action: jsonAction(func(ctx context.Context, c *cli.Command) error {
+			if c.Args().Len() != 1 {
+				return cli.Exit("request name is required: apigent history clear <request>", 2)
+			}
+			name := c.Args().Get(0)
+			req, err := db.GetRequestByName(name)
+			if err != nil {
+				return fmt.Errorf("request not found: %s", name)
+			}
+			records, err := db.GetHistory(req.ID, 0)
+			if err != nil {
+				return fmt.Errorf("failed to get history: %w", err)
+			}
+			if len(records) > 0 && !c.Bool("yes") {
+				if !canPrompt(c, historyConfirmIsInteractive) {
+					return cli.Exit(fmt.Sprintf("history clear deletes %s of %q; pass --yes to confirm", pluralizeCount(len(records), "record", "records"), name), 2)
+				}
+				fmt.Printf("Delete %s of %q? [y/N] ", pluralizeCount(len(records), "record", "records"), name)
+				answer, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+				if a := strings.ToLower(strings.TrimSpace(answer)); a != "y" && a != "yes" {
+					return fmt.Errorf("nothing deleted")
+				}
+			}
+			n, err := db.ClearHistory(req.ID)
+			if err != nil {
+				return err
+			}
+			if jsonOutput(c) {
+				out := historyResult{OK: true, Request: name, Deleted: []string{}}
+				for _, rec := range records {
+					out.Deleted = append(out.Deleted, rec.ID)
+				}
+				return writeJSONLine(os.Stdout, out)
+			}
+			fmt.Printf("✓ Deleted %s of '%s'\n", pluralizeCount(n, "record", "records"), name)
+			return nil
+		}),
+	}
 }

@@ -538,6 +538,7 @@ func (r *Runner) PlanSavedRequest(ctx context.Context, req *types.SavedRequest, 
 // updated with extracted and script variables so later requests see them.
 func (r *Runner) runRequestLifecycle(ctx context.Context, req *types.SavedRequest, scopes resolve.Scopes, defaultPersistOrigin resolve.Origin, extractedVars map[string]string, dryRun bool, plannedVarSources map[string]string) *SingleRequestExecution {
 	start := time.Now()
+	scopes = resolve.WithAsk(scopes, req)
 	result := &RequestResult{
 		RequestName: req.Name,
 	}
@@ -762,7 +763,8 @@ func failNextRequestOverride(result *RequestResult, message string) {
 
 // recordUpdates stores extracted or script variables as runtime values. Each
 // keeps the origin of the variable it replaces, or defaultPersistOrigin when
-// it is new, so --persist writes it back where it came from.
+// it is new, so --persist writes it back where it came from. Ask variables
+// are used for the rest of the run but never marked for persisting.
 func recordUpdates(scopes resolve.Scopes, defaultPersistOrigin resolve.Origin, extractedVars map[string]string, dirtyVars map[string]string, dirtyOrigins map[string]resolve.Origin, updates map[string]string) {
 	current := resolve.Vars(scopes)
 	for key, value := range updates {
@@ -772,6 +774,9 @@ func recordUpdates(scopes resolve.Scopes, defaultPersistOrigin resolve.Origin, e
 		}
 		scopes.Runtime[key] = resolve.Var{Value: value, Origin: origin}
 		extractedVars[key] = value
+		if scopes.Ask[key] {
+			continue
+		}
 		dirtyVars[key] = value
 		dirtyOrigins[key] = origin
 	}
