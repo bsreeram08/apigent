@@ -4,7 +4,7 @@ Thanks for helping. This guide covers building, testing, how the code fits toget
 
 ## Prerequisites
 
-- Go 1.25 or newer (`go.mod` declares `go 1.25.0`, toolchain `go1.26.3`; CI builds with 1.26.3).
+- Go 1.26 or newer (`go.mod` declares `go 1.26.0`, toolchain `go1.27.5`; CI builds with 1.27.5).
 - Git. Clone with `--recurse-submodules` if you will work on the docs site: its Hugo theme is a submodule.
 - [Hugo](https://gohugo.io/) (extended), only to preview the docs site.
 
