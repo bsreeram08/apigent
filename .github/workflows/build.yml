@@ -290,8 +290,9 @@ jobs:
 
       - name: Commit and push formula
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
+          # Authored as the maintainer so the release bot isn't listed as a contributor.
+          git config user.name "bsreeram08"
+          git config user.email "35658317+bsreeram08@users.noreply.github.com"
           git add -A Formula formula_renames.json
           git diff --staged --quiet && echo "No changes" && exit 0
           git commit -m "chore: update formula to ${VERSION}"
