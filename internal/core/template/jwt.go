@@ -17,8 +17,9 @@ const jwtPrefix = "$jwt("
 // and the dotted claim path.
 var jwtPattern = regexp.MustCompile(`^\$jwt\((\w+)\)\.([\w.-]+)$`)
 
-// jwt fills a {{$jwt(VAR).claim}} placeholder. The variable must be known;
-// in DynamicKeep mode the placeholder is kept once that is checked.
+// jwt fills a {{$jwt(VAR).claim}} placeholder. Unlike the other dynamic
+// functions it gives the same value every time, so it is filled in every
+// mode, dry runs (DynamicKeep) included.
 func (r *resolver) jwt(match, inner string) string {
 	m := jwtPattern.FindStringSubmatch(inner)
 	if m == nil {
@@ -32,9 +33,6 @@ func (r *resolver) jwt(match, inner string) string {
 		if r.strict {
 			r.add(Issue{Kind: IssueMissing, Name: m[1]})
 		}
-		return match
-	}
-	if r.dynamic == DynamicKeep {
 		return match
 	}
 	value, err := JWTClaim(token, m[2])
