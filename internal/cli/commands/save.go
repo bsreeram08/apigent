@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bsreeram08/apigent/internal/brand"
 	"github.com/bsreeram08/apigent/internal/core/curl"
 	"github.com/bsreeram08/apigent/internal/storage"
 	"github.com/bsreeram08/apigent/pkg/types"
@@ -37,6 +38,10 @@ func SaveCommand(db storage.DB) *cli.Command {
 				Name:    "collection",
 				Aliases: []string{"c"},
 				Usage:   "Assign to collection",
+			},
+			&cli.BoolFlag{
+				Name:  "create-collection",
+				Usage: "Create the --collection if it does not exist",
 			},
 			&cli.StringFlag{
 				Name:    "folder",
@@ -310,8 +315,11 @@ func saveRequestWithCollectionGuard(c *cli.Command, db storage.DB, req *types.Sa
 }
 
 func confirmCreateCollection(c *cli.Command, store storage.CollectionStore, name string) error {
+	if c.Bool("create-collection") {
+		return createCollection(store, name)
+	}
 	if !canPrompt(c, saveCollectionIsInteractive) {
-		return fmt.Errorf("collection %q does not exist; create it first with 'apigent collection create %s'", name, name)
+		return fmt.Errorf("collection %q does not exist; create it first with '%s collection create %s', or pass --create-collection", name, brand.Name, name)
 	}
 
 	fmt.Printf("Collection %q does not exist. Create it? [y/N] ", name)
@@ -323,6 +331,10 @@ func confirmCreateCollection(c *cli.Command, store storage.CollectionStore, name
 	if answer != "y" && answer != "yes" {
 		return fmt.Errorf("collection %q does not exist", name)
 	}
+	return createCollection(store, name)
+}
+
+func createCollection(store storage.CollectionStore, name string) error {
 	if err := store.SaveCollection(types.NewCollection(name)); err != nil {
 		return fmt.Errorf("failed to create collection %q: %w", name, err)
 	}

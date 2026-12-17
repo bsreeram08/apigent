@@ -384,6 +384,43 @@ func TestParseCurl(t *testing.T) {
 			wantBody:    "name=test\nvalue=123",
 			wantErr:     false,
 		},
+		{
+			name:        "placeholder base URL is kept as written",
+			input:       `curl -X POST '{{GATEWAY_URL}}/' -H 'Authorization: Bearer {{TOKEN}}' -d '{"a":1}'`,
+			wantURL:     "{{GATEWAY_URL}}/",
+			wantMethod:  "POST",
+			wantHeaders: map[string]string{"Authorization": "Bearer {{TOKEN}}"},
+			wantBody:    `{"a":1}`,
+		},
+		{
+			name:        "placeholder URL with a query string",
+			input:       "curl {{BASE}}/items?limit=5",
+			wantURL:     "{{BASE}}/items?limit=5",
+			wantMethod:  "GET",
+			wantHeaders: map[string]string{},
+		},
+		{
+			name:        "placeholder host inside a scheme",
+			input:       "curl https://{{HOST}}/v1/",
+			wantURL:     "https://{{HOST}}/v1/",
+			wantMethod:  "GET",
+			wantHeaders: map[string]string{},
+		},
+		{
+			name:        "--url flag",
+			input:       "curl --url '{{BASE}}/x' -X DELETE",
+			wantURL:     "{{BASE}}/x",
+			wantMethod:  "DELETE",
+			wantHeaders: map[string]string{},
+		},
+		{
+			name:        "--data-binary sets the body",
+			input:       `curl --data-binary '{"a":1}' https://example.com`,
+			wantURL:     "https://example.com",
+			wantMethod:  "POST",
+			wantHeaders: map[string]string{},
+			wantBody:    `{"a":1}`,
+		},
 	}
 
 	for _, tt := range tests {
