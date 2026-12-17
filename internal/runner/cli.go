@@ -138,6 +138,7 @@ func CollectionRunCommand(db storage.DB, envStorage env.Store, opts ...Option) *
 				Vars:           vars,
 				DataFile:       c.String("data"),
 				Verbose:        c.Bool("verbose"),
+				VerboseOut:     stdout,
 			}
 
 			ciMode := c.Bool("ci")

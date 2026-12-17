@@ -194,7 +194,8 @@ func executionOutput(execution *runner.SingleRequestExecution, rec *types.Execut
 // skippedOutput is the output object of an execution a script or run_if
 // skipped; nothing was sent or recorded.
 func skippedOutput(execution *runner.SingleRequestExecution, envName string) runOutput {
-	out := runOutput{Request: execution.Result.RequestName, Environment: envName, OK: true, Skipped: true, SkipReason: execution.Result.SkipReason}
+	reason := redact.Replace(execution.Result.SkipReason, execution.Secrets())
+	out := runOutput{Request: execution.Result.RequestName, Environment: envName, OK: true, Skipped: true, SkipReason: reason}
 	if out.SkipReason == "" {
 		out.SkipReason = runner.SkipReasonScript
 	}
