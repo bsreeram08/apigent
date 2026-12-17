@@ -16,6 +16,7 @@
 ### Fixed
 
 - `save --curl` (and piped curl) failed with "no URL found" when the URL starts with a placeholder, as in `'{{BASE_URL}}/users'`. Such URLs are now kept as written. `--url` and `--data-binary` are also understood.
+- `run --json` printed a skip reason built from a secret (`apigent.skipRequest("..." + apigent.getVar("TOKEN"))`) unmasked. It is masked like the records, also in `collection run --json`.
 - `run --assert status=401` reported `ok: false` with failure phase `status` although the assertion passed; a saved status assertion already worked. `--fail` no longer fails a status an assertion expected.
 
 - `curl ... | bash` install failed on macOS with `BASH_SOURCE[0]: unbound variable` (bash 3.2) and installed nothing.

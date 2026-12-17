@@ -90,6 +90,9 @@ type RequestResult struct {
 	// Record is the saved, masked execution record; nil for dry runs and
 	// requests that were never attempted.
 	Record *types.ExecutionHistory
+	// secrets are the values to mask in what has no record, such as a
+	// skip reason built by a script.
+	secrets []string
 }
 
 type SingleRequestExecution struct {
@@ -426,6 +429,7 @@ func (r *Runner) runIteration(ctx context.Context, requests []*types.SavedReques
 
 		execution := r.runRequestLifecycle(ctx, req, scopes, defaultPersistOrigin, extractedVars, config.DryRun, plannedVarSources)
 		reqResult := execution.Result
+		reqResult.secrets = execution.Secrets()
 		printVerboseExchange(config, execution, req.Name)
 		nextIndex := i + 1
 		stop := false
