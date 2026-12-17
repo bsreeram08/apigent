@@ -70,3 +70,70 @@ func TestMigrationIgnoresProjectAlreadyOnNewName(t *testing.T) {
 		}
 	}
 }
+
+// A gurl binary replaced in place by an old `gurl update` keeps the name
+// gurl; migrate renames it to apigent and leaves gurl as a link.
+func TestMigrationRenamesLegacyBinaryAndKeepsLink(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir()) // macOS: /var -> /private/var
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := filepath.Join(dir, brand.LegacyName)
+	if err := os.WriteFile(legacy, []byte("#!/bin/sh\necho ok\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	step := planBinaryMigration(legacy)
+	if step.Status != "move" || step.From != legacy || step.To != filepath.Join(dir, brand.Name) {
+		t.Fatalf("unexpected plan: %+v", step)
+	}
+	steps := []migrationStep{step}
+	if err := applyMigration(steps); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if steps[0].Status != "moved" {
+		t.Fatalf("status = %q, want moved", steps[0].Status)
+	}
+	var target string
+	if info, err := os.Lstat(filepath.Join(dir, brand.Name)); err != nil || !info.Mode().IsRegular() {
+		t.Fatalf("%s should be the binary: %v", brand.Name, err)
+	}
+	target, err = os.Readlink(legacy)
+	if err != nil || target != brand.Name {
+		t.Fatalf("%s should link to %s, got %q (%v)", brand.LegacyName, brand.Name, target, err)
+	}
+
+	// Run again through the link: nothing left to move.
+	if again := planBinaryMigration(legacy); again.Status != "nothing-to-move" {
+		t.Fatalf("second plan through the link = %+v, want nothing-to-move", again)
+	}
+}
+
+func TestMigrationLeavesOtherBinariesAlone(t *testing.T) {
+	dir := t.TempDir()
+	cellar := filepath.Join(dir, "Cellar", "gurl", "0.8.1", "bin")
+	if err := os.MkdirAll(cellar, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	brewed := filepath.Join(cellar, brand.LegacyName)
+	if err := os.WriteFile(brewed, []byte("x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if s := planBinaryMigration(brewed); s.Status != "managed-by-homebrew" {
+		t.Fatalf("Homebrew binary: %+v, want managed-by-homebrew", s)
+	}
+
+	both := t.TempDir()
+	for _, n := range []string{brand.LegacyName, brand.Name} {
+		if err := os.WriteFile(filepath.Join(both, n), []byte("x"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if s := planBinaryMigration(filepath.Join(both, brand.LegacyName)); s.Status != "destination-exists" {
+		t.Fatalf("existing apigent: %+v, want destination-exists", s)
+	}
+
+	if s := planBinaryMigration(filepath.Join(both, brand.Name)); s.Status != "nothing-to-move" {
+		t.Fatalf("binary already named %s: %+v, want nothing-to-move", brand.Name, s)
+	}
+}
