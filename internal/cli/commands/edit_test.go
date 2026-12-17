@@ -204,6 +204,26 @@ func TestEditCommand(t *testing.T) {
 			},
 		},
 		{
+			name: "add assertion in run --assert syntax",
+			setup: func(db *mockDB) {
+				db.requests["id1"] = &types.SavedRequest{ID: "id1", Name: "api", URL: "https://example.com", Method: "GET"}
+				db.names["api"] = "id1"
+			},
+			args: []string{"api", "--assert", "body contains ok", "--assert", "status>=400"},
+			checkFn: func(t *testing.T, db *mockDB) {
+				req, _ := db.GetRequestByName("api")
+				if len(req.Assertions) != 2 {
+					t.Fatalf("expected 2 assertions, got %d", len(req.Assertions))
+				}
+				if a := req.Assertions[0]; a.Field != "body" || a.Op != "contains" || a.Value != "ok" {
+					t.Errorf("got %+v, want body contains ok", a)
+				}
+				if a := req.Assertions[1]; a.Field != "status" || a.Op != ">=" || a.Value != "400" {
+					t.Errorf("got %+v, want status >= 400", a)
+				}
+			},
+		},
+		{
 			name:    "fails for non-existent request",
 			setup:   func(db *mockDB) {},
 			args:    []string{"nonexistent", "--method", "POST"},

@@ -96,7 +96,7 @@ func (a Attempt) Record() *types.ExecutionHistory {
 	rec.Error = a.Error
 	rec.FailurePhase = a.FailurePhase
 	// A non-2xx status is a failure unless an assertion expected it.
-	rec.StatusAsserted = statusAsserted(a.Assertions)
+	rec.StatusAsserted = StatusAsserted(a.Assertions)
 	if rec.FailurePhase == "" && rec.Error == "" && a.Response != nil && (rec.StatusCode < 200 || rec.StatusCode >= 300) && !rec.StatusAsserted {
 		rec.FailurePhase = FailurePhaseStatus
 	}
@@ -255,9 +255,9 @@ func (r *Runner) saveRecord(execution *SingleRequestExecution, envName string) *
 	return rec
 }
 
-// statusAsserted reports whether one of the evaluated assertions checked the
-// response status.
-func statusAsserted(results []assertions.Result) bool {
+// StatusAsserted reports whether one of results checked the status, which
+// makes a non-2xx status expected rather than a failure.
+func StatusAsserted(results []assertions.Result) bool {
 	for _, r := range results {
 		if field := strings.TrimSpace(r.Assertion.Field); field == "status" || field == "status_code" {
 			return true
