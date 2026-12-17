@@ -1,5 +1,27 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- `save --create-collection` creates the `--collection` when it does not exist, without a prompt.
+- `collection run --json` (and agent mode) prints one JSON object: totals, `ok`, and per request `ok`, status, record id, error, failure phase and assertions. Reporter and persist messages go to stderr. Before, agent mode printed the text summary.
+- `migrate` renames a binary still named `gurl` (as `gurl update` from a release before v0.9.0 leaves it) to `apigent` and keeps `gurl` as a link. A Homebrew binary is left alone.
+- README and docs: step-by-step move from gurl for install-script, `gurl update` and Homebrew installs.
+
+### Changed
+
+- `edit --assert` takes the same syntax as `run --assert` (`status=401`, `body contains ok`, `status>=400`). Its help said `field=op=value`, which saved `status=eq=401` as an assertion that could never pass.
+
+### Fixed
+
+- `save --curl` (and piped curl) failed with "no URL found" when the URL starts with a placeholder, as in `'{{BASE_URL}}/users'`. Such URLs are now kept as written. `--url` and `--data-binary` are also understood.
+- `run --assert status=401` reported `ok: false` with failure phase `status` although the assertion passed; a saved status assertion already worked. `--fail` no longer fails a status an assertion expected.
+
+- `curl ... | bash` install failed on macOS with `BASH_SOURCE[0]: unbound variable` (bash 3.2) and installed nothing.
+- The Homebrew formula had no Intel macOS build.
+- Homebrew instructions now trust the tap first; current Homebrew refuses formulae from untrusted taps.
+
 ## [v0.9.5] - 2026-12-16
 
 ### Added

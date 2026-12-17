@@ -16,8 +16,11 @@ macOS and Linux:
 
 ```bash
 brew tap bsreeram08/apigent https://github.com/bsreeram08/apigent
-brew install apigent
+brew trust bsreeram08/apigent
+brew install bsreeram08/apigent/apigent
 ```
+
+Homebrew refuses formulae from third-party taps until you trust them, hence `brew trust`.
 
 {{< /tab >}}
 

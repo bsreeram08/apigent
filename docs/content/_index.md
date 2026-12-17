@@ -26,7 +26,7 @@ cascade:
 <div class="hx:mb-8 apigent-hero-code">
 
 ```bash
-brew tap bsreeram08/apigent https://github.com/bsreeram08/apigent && brew install apigent
+brew tap bsreeram08/apigent https://github.com/bsreeram08/apigent && brew trust bsreeram08/apigent && brew install bsreeram08/apigent/apigent
 apigent save "health" https://api.example.com/health && apigent run "health"
 ```
 
