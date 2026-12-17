@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"io"
 
+	"github.com/bsreeram08/apigent/internal/redact"
+
 	"github.com/bsreeram08/apigent/pkg/types"
 )
 
@@ -74,8 +76,8 @@ func collectionRunEntryOf(iteration int, req *RequestResult) collectionRunEntry 
 		Status:       req.StatusCode,
 		DurationMs:   req.Duration.Milliseconds(),
 		Skipped:      req.Skipped,
-		SkipReason:   req.SkipReason,
-		Error:        req.Error,
+		SkipReason:   redact.Replace(req.SkipReason, req.secrets),
+		Error:        redact.Replace(req.Error, req.secrets),
 		FailurePhase: req.FailurePhase,
 		Assertions:   AssertionRecords(req.AssertionResults),
 	}

@@ -413,3 +413,44 @@ func TestCollectionRunCommandJSONPrintsOnlyOneObject(t *testing.T) {
 		t.Fatalf("expected the asserted 401 to be reported, got %d", out.Requests[1].Status)
 	}
 }
+
+// Review of #78: with --verbose the exchanges must not reach stdout, and a
+// skip reason built from a secret must be masked like the records.
+func TestCollectionRunCommandJSONKeepsStdoutCleanAndMasksSkipReasons(t *testing.T) {
+	db := newMockDB()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer server.Close()
+
+	db.SaveRequest(&types.SavedRequest{ID: "a", Name: "ping", Method: "GET", URL: "{{baseUrl}}/ping", Collection: "smoke"})
+	db.SaveRequest(&types.SavedRequest{
+		ID: "b", Name: "skipped", Method: "GET", URL: "{{baseUrl}}/x", Collection: "smoke",
+		PreScript: `apigent.skipRequest("token is " + apigent.getVar("apiToken"))`,
+	})
+	envStorage := newTestEnvStorage(t)
+	beta := env.NewEnvironment("beta", "")
+	beta.SetVariable("baseUrl", server.URL)
+	beta.SetSecretVariable("apiToken", "sk-test-123")
+	if err := envStorage.SaveEnv(beta); err != nil {
+		t.Fatalf("failed to save env: %v", err)
+	}
+
+	cmd := CollectionRunCommand(db, envStorage, WithJSONOutput(func(*cli.Command) bool { return true }))
+	output := captureStdoutFile(t, func() {
+		if err := cmd.Run(context.Background(), []string{"run", "smoke", "--env", "beta", "--verbose"}); err != nil {
+			t.Fatalf("collection run failed: %v", err)
+		}
+	})
+
+	var out collectionRunOutput
+	if err := json.Unmarshal([]byte(output), &out); err != nil {
+		t.Fatalf("stdout must be one JSON object: %v\n%s", err, output)
+	}
+	if strings.Contains(output, "sk-test-123") {
+		t.Fatalf("secret leaked into JSON output: %s", output)
+	}
+	if len(out.Requests) != 2 || !out.Requests[1].Skipped || out.Requests[1].SkipReason == "" {
+		t.Fatalf("expected the second request skipped with a reason: %+v", out.Requests)
+	}
+}

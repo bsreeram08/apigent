@@ -761,3 +761,21 @@ func TestExecAgentModeMasksChildOutput(t *testing.T) {
 		t.Fatalf("expected masked child output, got:\n%s", output)
 	}
 }
+
+func TestRunJSONMasksSecretsInSkipReason(t *testing.T) {
+	db := memstore.New()
+	saveTestRequest(t, db, &types.SavedRequest{
+		Name: "skipped", Method: "GET", URL: "https://example.invalid/x",
+		PreScript: `apigent.skipRequest("key is " + apigent.getVar("API_KEY"))`,
+	})
+	stdout, _, err := runGurl(t, db, secretEnvStore(t), "skipped", "--env", "dev", "--json")
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if strings.Contains(stdout, agentTestSecret) {
+		t.Fatalf("secret leaked through skip_reason: %s", stdout)
+	}
+	if !strings.Contains(stdout, `"skip_reason"`) {
+		t.Fatalf("expected a skip reason: %s", stdout)
+	}
+}
