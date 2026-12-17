@@ -8,6 +8,9 @@ class Apigent < Formula
     if Hardware::CPU.arm?
       url "https://github.com/bsreeram08/apigent/releases/download/v0.9.5/apigent-darwin-arm64.tar.gz"
       sha256 "ed8cdbca9bd6563a02f02f7744f1933009b51b07f456552dff2de0996fdd93a4"
+    elsif Hardware::CPU.intel?
+      url "https://github.com/bsreeram08/apigent/releases/download/v0.9.5/apigent-darwin-amd64.tar.gz"
+      sha256 "255b488208a95cd5ed820077a4446191e577dd62bc36d8b90c0847e87e6a9692"
     end
   end
 

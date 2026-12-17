@@ -200,6 +200,9 @@ main() {
     log "Run '${BINARY} --help' to get started!"
 }
 
-if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+# Run unless sourced (the tests source this file). Piped in through
+# `curl ... | bash`, BASH_SOURCE is empty: that must run main too, and the
+# default keeps bash 3.2 (macOS) from failing on it under set -u.
+if [[ "${BASH_SOURCE[0]:-$0}" == "$0" ]]; then
     main "$@"
 fi
