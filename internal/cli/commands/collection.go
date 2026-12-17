@@ -48,7 +48,7 @@ func CollectionCommand(db storage.DB, envStorage env.Store, runnerOpts ...runner
 		Aliases: []string{"collections", "col", "c"},
 		Usage:   "Manage collections",
 		Commands: []*cli.Command{
-			runner.CollectionRunCommand(db, envStorage, runnerOpts...),
+			runner.CollectionRunCommand(db, envStorage, append(runnerOpts, runner.WithJSONOutput(jsonOutput))...),
 			collectionShowCommand(db),
 			collectionListCommand(db),
 			collectionCreateCommand(db),

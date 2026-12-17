@@ -84,6 +84,11 @@ func CollectionRunCommand(db storage.DB, envStorage env.Store, opts ...Option) *
 				Name:  "ci",
 				Usage: "CI mode: treat skipped requests as failures (exit 1)",
 			},
+			&cli.BoolFlag{
+				Name:    "json",
+				Aliases: []string{"j"},
+				Usage:   "One JSON object for the run (a line per request), nothing else on stdout",
+			},
 		},
 		Action: func(ctx context.Context, c *cli.Command) error {
 			args := c.Args()
@@ -112,6 +117,12 @@ func CollectionRunCommand(db storage.DB, envStorage env.Store, opts ...Option) *
 			}
 
 			runner := NewRunner(db, envStorage, opts...)
+			jsonOut := c.Bool("json") || (runner.jsonOutput != nil && runner.jsonOutput(c))
+			// In JSON mode stdout carries only the JSON object.
+			var stdout io.Writer = os.Stdout
+			if jsonOut {
+				stdout = os.Stderr
+			}
 			envName := c.String("env")
 			if envName == "" && persistEnvName != "" {
 				envName = persistEnvName
@@ -133,6 +144,9 @@ func CollectionRunCommand(db storage.DB, envStorage env.Store, opts ...Option) *
 
 			results, runErr := runner.Run(ctx, config)
 			if runErr != nil {
+				if jsonOut {
+					_ = writeCollectionRunJSON(os.Stdout, map[string]any{"ok": false, "error": runErr.Error()})
+				}
 				fmt.Fprintf(os.Stderr, "collection run failed: %v\n", runErr)
 				os.Exit(int(DetermineExitCode(nil, runErr, ciMode)))
 				return nil
@@ -142,6 +156,9 @@ func CollectionRunCommand(db storage.DB, envStorage env.Store, opts ...Option) *
 			reporterOutput := c.String("reporter-output")
 
 			if c.Bool("dry-run") {
+				if jsonOut {
+					return writeCollectionRunJSON(os.Stdout, collectionRunOutputOf(results, name, envName, true, true))
+				}
 				printDryRunDiagnostics(os.Stdout, results, envName)
 				return nil
 			}
@@ -169,29 +186,37 @@ func CollectionRunCommand(db storage.DB, envStorage env.Store, opts ...Option) *
 					if err != nil {
 						fmt.Fprintf(os.Stderr, "failed to write %s report to %s: %v\n", name, filename, err)
 					} else {
-						fmt.Printf("Report written to %s\n", filename)
+						fmt.Fprintf(stdout, "Report written to %s\n", filename)
 					}
 				} else {
-					fmt.Fprintf(os.Stdout, "\n--- %s reporter ---\n", name)
-					os.Stdout.Write(content)
-					os.Stdout.Write([]byte("\n"))
+					fmt.Fprintf(stdout, "\n--- %s reporter ---\n", name)
+					_, _ = stdout.Write(content)
+					_, _ = stdout.Write([]byte("\n"))
 				}
 			}
 
-			printSummary(os.Stdout, results)
+			if !jsonOut {
+				printSummary(os.Stdout, results)
+			}
 			if c.Bool("persist") {
 				dirtyVars, dirtyOrigins := CollectDirtyVarsWithOrigins(results)
 				persisted, err := PersistDirtyVariables(envStorage, db, persistEnvName, name, dirtyVars, dirtyOrigins)
 				if err != nil {
 					return err
 				}
-				PrintPersistSummaries(os.Stdout, persisted)
+				PrintPersistSummaries(stdout, persisted)
 				if collectionRunAborted(results) {
-					fmt.Fprintf(os.Stdout, "Run aborted after persisting %d variables.\n", len(dirtyVars))
+					fmt.Fprintf(stdout, "Run aborted after persisting %d variables.\n", len(dirtyVars))
 				}
 			}
 
-			if code := DetermineExitCode(results, nil, ciMode); code != ExitSuccess {
+			code := DetermineExitCode(results, nil, ciMode)
+			if jsonOut {
+				if err := writeCollectionRunJSON(os.Stdout, collectionRunOutputOf(results, name, envName, false, code == ExitSuccess)); err != nil {
+					return err
+				}
+			}
+			if code != ExitSuccess {
 				os.Exit(int(code))
 			}
 			return nil

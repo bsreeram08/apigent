@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -356,4 +357,59 @@ func captureStdoutFile(t *testing.T, fn func()) string {
 		t.Fatalf("failed to read stdout: %v", err)
 	}
 	return string(data)
+}
+
+func TestCollectionRunCommandJSONPrintsOnlyOneObject(t *testing.T) {
+	db := newMockDB()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/secure" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":{"orderId":"ord_123"}}`))
+	}))
+	defer server.Close()
+
+	db.SaveRequest(&types.SavedRequest{
+		ID: "create-order", Name: "create order", Method: "GET", URL: "{{baseUrl}}/orders", Collection: "orders",
+		Extracts: []types.Extract{{Name: "orderId", Source: "jsonpath:$.data.orderId"}},
+	})
+	db.SaveRequest(&types.SavedRequest{
+		ID: "unknown-route", Name: "unknown route", Method: "GET", URL: "{{baseUrl}}/secure", Collection: "orders",
+		Assertions: []types.Assertion{{Field: "status", Op: "=", Value: "401"}},
+	})
+	envStorage := newTestEnvStorage(t)
+	beta := env.NewEnvironment("beta", "")
+	beta.SetVariable("baseUrl", server.URL)
+	if err := envStorage.SaveEnv(beta); err != nil {
+		t.Fatalf("failed to save env: %v", err)
+	}
+
+	agent := func(*cli.Command) bool { return true }
+	cmd := CollectionRunCommand(db, envStorage, WithJSONOutput(agent))
+	output := captureStdoutFile(t, func() {
+		if err := cmd.Run(context.Background(), []string{"run", "orders", "--env", "beta", "--persist"}); err != nil {
+			t.Fatalf("collection run failed: %v", err)
+		}
+	})
+
+	var out collectionRunOutput
+	if err := json.Unmarshal([]byte(output), &out); err != nil {
+		t.Fatalf("stdout must be one JSON object: %v\n%s", err, output)
+	}
+	if !out.OK || out.Collection != "orders" || out.Environment != "beta" || out.Total != 2 || out.Passed != 2 {
+		t.Fatalf("unexpected summary: %+v", out)
+	}
+	if len(out.Requests) != 2 {
+		t.Fatalf("expected 2 request entries, got %d", len(out.Requests))
+	}
+	for _, entry := range out.Requests {
+		if !entry.OK || entry.ID == "" {
+			t.Fatalf("entry should be ok with a record id: %+v", entry)
+		}
+	}
+	if out.Requests[1].Status != http.StatusUnauthorized {
+		t.Fatalf("expected the asserted 401 to be reported, got %d", out.Requests[1].Status)
+	}
 }
