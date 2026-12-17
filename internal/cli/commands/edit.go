@@ -3,6 +3,7 @@ package commands
 import (
 	"context"
 	"fmt"
+	"github.com/bsreeram08/apigent/internal/assertions"
 	"net/url"
 	"strings"
 	"time"
@@ -92,7 +93,7 @@ func EditCommand(db storage.DB) *cli.Command {
 			&cli.StringSliceFlag{
 				Name:    "assert",
 				Aliases: []string{"a"},
-				Usage:   "Add assertion (format: 'field=op=value')",
+				Usage:   "Add assertion, as in run --assert (status=401, body contains ok, body.$.id exists)",
 			},
 			&cli.StringSliceFlag{
 				Name:  "remove-ask",
@@ -259,7 +260,7 @@ func EditCommand(db storage.DB) *cli.Command {
 			for _, a := range c.StringSlice("assert") {
 				assertion, err := parseAssertion(a)
 				if err != nil {
-					return fmt.Errorf("invalid assertion '%s': %w (expected format: field=op=value)", a, err)
+					return fmt.Errorf("invalid assertion '%s': %w (e.g. status=401, body contains ok)", a, err)
 				}
 				req.Assertions = append(req.Assertions, *assertion)
 				changes = append(changes, fmt.Sprintf("added assertion %s", a))
@@ -335,45 +336,12 @@ func removeExtractByName(req *types.SavedRequest, name string) bool {
 	return removed
 }
 
-// parseAssertion parses an assertion string in format "field=op=value"
-// Valid ops: =, !=, contains, startswith, endswith, matches
+// parseAssertion parses an assertion in the language of run --assert, so a
+// saved assertion means what the same text means on the command line.
 func parseAssertion(s string) (*types.Assertion, error) {
-	// Find the first = to split field and rest
-	eqIdx := strings.Index(s, "=")
-	if eqIdx == -1 {
-		return nil, fmt.Errorf("assertion must contain '=' (format: field=op=value)")
+	a, err := assertions.NewCLIParser().Parse(s)
+	if err != nil {
+		return nil, err
 	}
-
-	field := strings.TrimSpace(s[:eqIdx])
-	rest := s[eqIdx+1:]
-
-	var op, value string
-	// Check for != operator
-	if len(rest) >= 2 && rest[:2] == "!=" {
-		op = "!="
-		value = rest[2:]
-	} else if len(rest) >= 1 && rest[0] == '=' {
-		// Handle leading = after we already consumed one =
-		op = "="
-		value = rest[1:]
-	} else {
-		// For contains/startswith/endswith/matches, the value is the rest
-		op = "="
-		value = rest
-	}
-
-	value = strings.TrimSpace(value)
-
-	if field == "" {
-		return nil, fmt.Errorf("assertion field cannot be empty")
-	}
-	if value == "" {
-		return nil, fmt.Errorf("assertion value cannot be empty")
-	}
-
-	return &types.Assertion{
-		Field: field,
-		Op:    op,
-		Value: value,
-	}, nil
+	return &types.Assertion{Field: a.Field, Op: a.Op, Value: a.Value}, nil
 }

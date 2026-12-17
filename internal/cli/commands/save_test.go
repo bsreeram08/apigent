@@ -301,6 +301,43 @@ func TestSaveCommandErrorsForMissingCollectionNonInteractive(t *testing.T) {
 	}
 }
 
+func TestSaveCommandCreateCollectionFlagCreatesMissingCollection(t *testing.T) {
+	db := memstore.New()
+
+	oldInteractive := saveCollectionIsInteractive
+	saveCollectionIsInteractive = func() bool { return false }
+	defer func() { saveCollectionIsInteractive = oldInteractive }()
+
+	cmd := SaveCommand(db)
+	err := cmd.Run(context.Background(), []string{"save", "--create-collection", "--collection", "decoys",
+		"--curl", `curl -X POST '{{GATEWAY_URL}}/' -H 'Authorization: Bearer {{TOKEN}}'`, "probe"})
+	if err != nil {
+		t.Fatalf("save --create-collection: %v", err)
+	}
+	if _, err := db.GetCollectionByName("decoys"); err != nil {
+		t.Fatalf("collection should have been created: %v", err)
+	}
+	req, err := db.GetRequestByName("probe")
+	if err != nil {
+		t.Fatalf("request should be saved: %v", err)
+	}
+	if req.Collection != "decoys" || req.URL != "{{GATEWAY_URL}}/" || req.Method != "POST" {
+		t.Fatalf("saved %q %s %s, want decoys POST {{GATEWAY_URL}}/", req.Collection, req.Method, req.URL)
+	}
+}
+
+func TestSaveCommandMissingCollectionErrorNamesCreateFlag(t *testing.T) {
+	db := memstore.New()
+	oldInteractive := saveCollectionIsInteractive
+	saveCollectionIsInteractive = func() bool { return false }
+	defer func() { saveCollectionIsInteractive = oldInteractive }()
+
+	err := SaveCommand(db).Run(context.Background(), []string{"save", "x", "https://example.com", "--collection", "nope"})
+	if err == nil || !strings.Contains(err.Error(), "--create-collection") {
+		t.Fatalf("error should name --create-collection, got %v", err)
+	}
+}
+
 func TestSaveCommandReturnsCollectionLookupErrors(t *testing.T) {
 	db := &failingCollectionLookupDB{
 		mockDB:    newMockDB(),

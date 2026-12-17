@@ -193,6 +193,56 @@ func TestRunCommandCLIAssertionPassReturnsNilAndSavesHistory(t *testing.T) {
 	}
 }
 
+// An expected non-2xx status: a passing status assertion makes the run ok,
+// whether the assertion is saved or passed with --assert, and --fail does
+// not turn the expected status into an error.
+func TestRunCommandExpectedNon2xxStatusIsOK(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer ts.Close()
+
+	cases := []struct {
+		name  string
+		saved []types.Assertion
+		args  []string
+	}{
+		{name: "flag", args: []string{"--assert", "status=401", "--fail"}},
+		{name: "saved", saved: []types.Assertion{{Field: "status", Op: "=", Value: "401"}}, args: []string{"--fail"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			db := newMockDB()
+			db.requests["req-401"] = &types.SavedRequest{ID: "req-401", Name: "unknown route", URL: ts.URL, Method: "GET", Assertions: tc.saved}
+			db.names["unknown route"] = "req-401"
+
+			err := RunCommand(db, &env.EnvStorage{}).Run(context.Background(), append([]string{"run", "unknown route"}, tc.args...))
+			if err != nil {
+				t.Fatalf("expected 401 with a passing status assertion to succeed, got %v", err)
+			}
+			if len(db.history) != 1 {
+				t.Fatalf("expected one record, got %d", len(db.history))
+			}
+			if rec := db.history[0]; rec.Failed() || rec.FailurePhase != "" {
+				t.Fatalf("record should be ok, got failure phase %q", rec.FailurePhase)
+			}
+		})
+	}
+
+	t.Run("wrong status still fails", func(t *testing.T) {
+		db := newMockDB()
+		db.requests["req-401"] = &types.SavedRequest{ID: "req-401", Name: "unknown route", URL: ts.URL, Method: "GET"}
+		db.names["unknown route"] = "req-401"
+		err := RunCommand(db, &env.EnvStorage{}).Run(context.Background(), []string{"run", "unknown route", "--assert", "status=404"})
+		if err == nil || !strings.Contains(err.Error(), "assertion failed") {
+			t.Fatalf("expected assertion failure, got %v", err)
+		}
+		if !db.history[0].Failed() {
+			t.Fatal("record should be failed")
+		}
+	})
+}
+
 func TestRunCommandPersistWritesSingleRequestDirtyVars(t *testing.T) {
 	db := newMockDB()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -233,7 +233,7 @@ jobs:
 
       - name: Download release tarballs
         run: |
-          for target in darwin-arm64 linux-amd64 linux-arm64; do
+          for target in darwin-arm64 darwin-amd64 linux-amd64 linux-arm64; do
             curl -fsSLO "https://github.com/${GITHUB_REPOSITORY}/releases/download/${VERSION}/apigent-${target}.tar.gz"
           done
 
@@ -241,6 +241,7 @@ jobs:
         run: |
           {
             echo "SHA_DARWIN_ARM64=$(sha256sum apigent-darwin-arm64.tar.gz | cut -d' ' -f1)"
+            echo "SHA_DARWIN_AMD64=$(sha256sum apigent-darwin-amd64.tar.gz | cut -d' ' -f1)"
             echo "SHA_LINUX_AMD64=$(sha256sum apigent-linux-amd64.tar.gz | cut -d' ' -f1)"
             echo "SHA_LINUX_ARM64=$(sha256sum apigent-linux-arm64.tar.gz | cut -d' ' -f1)"
           } >> "$GITHUB_ENV"
@@ -260,6 +261,9 @@ jobs:
               if Hardware::CPU.arm?
                 url "https://github.com/bsreeram08/apigent/releases/download/${VERSION}/apigent-darwin-arm64.tar.gz"
                 sha256 "${SHA_DARWIN_ARM64}"
+              elsif Hardware::CPU.intel?
+                url "https://github.com/bsreeram08/apigent/releases/download/${VERSION}/apigent-darwin-amd64.tar.gz"
+                sha256 "${SHA_DARWIN_AMD64}"
               end
             end
 

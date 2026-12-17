@@ -86,7 +86,13 @@ func ParseCurl(cmd string) (*types.ParsedCurl, error) {
 				}
 			}
 
-		case token == "-d" || token == "--data" || token == "--data-raw" || token == "--data-urlencode":
+		case token == "--url":
+			if i+1 < len(tokens) {
+				i++
+				result.URL = tokens[i]
+			}
+
+		case token == "-d" || token == "--data" || token == "--data-raw" || token == "--data-binary" || token == "--data-urlencode":
 			if i+1 < len(tokens) {
 				i++
 				val := tokens[i]
@@ -137,6 +143,10 @@ func ParseCurl(cmd string) (*types.ParsedCurl, error) {
 		case strings.HasPrefix(token, "http://") || strings.HasPrefix(token, "https://"):
 			result.URL = token
 
+		// A placeholder base URL, as in '{{BASE_URL}}/users'.
+		case strings.HasPrefix(token, "{{"):
+			result.URL = token
+
 		case !strings.HasPrefix(token, "-") && !strings.Contains(token, "=") && token != "":
 			if strings.Contains(token, ".") || strings.HasPrefix(token, "localhost") {
 				result.URL = token
@@ -150,7 +160,11 @@ func ParseCurl(cmd string) (*types.ParsedCurl, error) {
 		return nil, fmt.Errorf("no URL found in curl command")
 	}
 
-	result.URL = NormalizeURL(result.URL)
+	// A URL with a placeholder is kept as written: its trailing slash may
+	// matter once the placeholder is filled.
+	if !strings.Contains(result.URL, "{{") {
+		result.URL = NormalizeURL(result.URL)
+	}
 
 	return result, nil
 }

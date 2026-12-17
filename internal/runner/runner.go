@@ -20,6 +20,7 @@ import (
 	"github.com/bsreeram08/apigent/internal/scripting"
 	"github.com/bsreeram08/apigent/internal/storage"
 	"github.com/bsreeram08/apigent/pkg/types"
+	"github.com/urfave/cli/v3"
 )
 
 type RunConfig struct {
@@ -86,6 +87,9 @@ type RequestResult struct {
 	SkipReason          string
 	FailurePhase        string
 	NextRequestOverride string
+	// Record is the saved, masked execution record; nil for dry runs and
+	// requests that were never attempted.
+	Record *types.ExecutionHistory
 }
 
 type SingleRequestExecution struct {
@@ -128,10 +132,20 @@ type Runner struct {
 	eval       *assertions.Evaluator
 	extractor  *extract.Extractor
 	auth       *auth.Registry
+	// jsonOutput, when set, decides whether collection run prints JSON.
+	jsonOutput func(*cli.Command) bool
 }
 
 // Option configures a Runner.
 type Option func(*Runner)
+
+// WithJSONOutput makes collection run print one JSON object, and nothing
+// else on stdout, when on reports true for the command (--json or agent mode).
+func WithJSONOutput(on func(*cli.Command) bool) Option {
+	return func(r *Runner) {
+		r.jsonOutput = on
+	}
+}
 
 // WithCookieJar makes the runner store response cookies in jar and send
 // matching cookies on later requests. A nil jar disables cookie handling.
@@ -431,7 +445,9 @@ func (r *Runner) runIteration(ctx context.Context, requests []*types.SavedReques
 
 		result.RequestResults = append(result.RequestResults, reqResult)
 		if !config.DryRun {
-			if rec := r.saveRecord(execution, config.Environment); rec != nil && rec.Failed() {
+			rec := r.saveRecord(execution, config.Environment)
+			reqResult.Record = rec
+			if rec != nil && rec.Failed() {
 				id := rec.ShortID()
 				fmt.Fprintf(os.Stderr, "  [FAIL] %s: %s (id: %s) — inspect with: apigent diag %s\n", req.Name, FailureReason(rec), id, id)
 			}

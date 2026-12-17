@@ -371,7 +371,7 @@ func executeChain(ctx context.Context, db storage.DB, envStorage env.Store, name
 			printFailureNotice(os.Stderr, failed, stdout)
 		}
 		failed = nil
-		chainAssertionErr = mergeAssertionErrors(chainAssertionErr, httpFailure(c, resp.StatusCode))
+		chainAssertionErr = mergeAssertionErrors(chainAssertionErr, httpFailure(c, rec))
 		nextReq := execution.Result.NextRequestOverride
 		if nextReq == "" {
 			return finish(reported(chainAssertionErr))
@@ -484,6 +484,13 @@ func executeSingleRequest(ctx context.Context, db storage.DB, envStorage env.Sto
 		}
 
 		rec.Assertions = append(rec.Assertions, runner.AssertionRecords(results)...)
+		// A status asserted on the command line is expected, as when saved.
+		if runner.StatusAsserted(results) {
+			rec.StatusAsserted = true
+			if rec.FailurePhase == runner.FailurePhaseStatus {
+				rec.FailurePhase = ""
+			}
+		}
 		if summary.Failed > 0 {
 			assertionErr = mergeAssertionErrors(assertionErr, fmt.Errorf("assertion failed: %s", cliAssertionFailureMessage(results)))
 			if rec.FailurePhase == "" {
@@ -513,7 +520,7 @@ func executeSingleRequest(ctx context.Context, db storage.DB, envStorage env.Sto
 		}
 		if !jsonOut {
 			fmt.Fprintf(os.Stderr, "Response saved to %s\n", outputPath)
-			return mergeAssertionErrors(assertionErr, httpFailure(c, resp.StatusCode))
+			return mergeAssertionErrors(assertionErr, httpFailure(c, rec))
 		}
 	}
 
@@ -521,13 +528,13 @@ func executeSingleRequest(ctx context.Context, db storage.DB, envStorage env.Sto
 		if err := emit(executionOutput(execution, rec, strict)); err != nil {
 			return err
 		}
-		return reported(mergeAssertionErrors(assertionErr, httpFailure(c, resp.StatusCode)))
+		return reported(mergeAssertionErrors(assertionErr, httpFailure(c, rec)))
 	}
 	format := c.String("format")
 	if err := printResponse(stdout, clientReq.Method, clientReq.URL, resp, format); err != nil {
 		return err
 	}
-	return mergeAssertionErrors(assertionErr, httpFailure(c, resp.StatusCode))
+	return mergeAssertionErrors(assertionErr, httpFailure(c, rec))
 }
 
 // envName is the name of e, or "" for no environment.
@@ -591,9 +598,11 @@ func (t *lineTracker) Write(p []byte) (int, error) {
 	return n, err
 }
 
-// httpFailure returns an error for non-2xx statuses when --fail is set.
-func httpFailure(c *cli.Command, status int) error {
-	if !c.Bool("fail") || (status >= 200 && status < 300) {
+// httpFailure returns an error for a non-2xx status when --fail is set,
+// unless an assertion expected the status.
+func httpFailure(c *cli.Command, rec *types.ExecutionHistory) error {
+	status := rec.StatusCode
+	if !c.Bool("fail") || rec.StatusAsserted || (status >= 200 && status < 300) {
 		return nil
 	}
 	return fmt.Errorf("HTTP %d", status)

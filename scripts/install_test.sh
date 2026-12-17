@@ -105,6 +105,49 @@ EOF
     fi
 }
 
+test_install_runs_when_piped_to_bash() {
+    # The README install is `curl ... | bash`: the script arrives on stdin, so
+    # BASH_SOURCE is empty. macOS ships bash 3.2, which fails on that under set -u.
+    local workspace install_dir bin_dir
+    workspace="$(mktemp -d ${TEST_TMP_ROOT}/piped-run-XXXXXX)"
+    install_dir="$workspace/bin-out"
+    bin_dir="$workspace/bin"
+    mkdir -p "$bin_dir"
+
+    cat >"$bin_dir/curl" <<'EOF'
+#!/usr/bin/env bash
+output=""
+while (($#)); do
+    case "$1" in
+        -o) output="$2"; shift 2 ;;
+        *) shift ;;
+    esac
+done
+printf '#!/bin/sh\necho "apigent version v0.3.0"\n' >"$output"
+EOF
+    chmod +x "$bin_dir/curl"
+
+    local shell_bin out status
+    for shell_bin in bash /bin/bash; do
+        command -v "$shell_bin" >/dev/null 2>&1 || continue
+        rm -rf "$install_dir"
+        set +e
+        out=$(INSTALL_DIR="$install_dir" VERSION="0.3.0" PATH="$bin_dir:$PATH" \
+            "$shell_bin" <"$SCRIPT_DIR/install.sh" 2>&1)
+        status=$?
+        set -e
+        if [[ $status -ne 0 ]]; then
+            printf 'FAIL: piped install with %s exited %s\n%s\n' "$shell_bin" "$status" "$out" >&2
+            exit 1
+        fi
+        assert_not_contains "$out" "unbound variable" "piped install with $shell_bin must not hit unset variables"
+        if [[ ! -x "$install_dir/apigent" ]]; then
+            printf 'FAIL: piped install with %s did not install apigent\n%s\n' "$shell_bin" "$out" >&2
+            exit 1
+        fi
+    done
+}
+
 test_get_latest_version_falls_back_to_public_redirect() {
     local tag
 
@@ -356,6 +399,7 @@ test_link_legacy_binary_only_relinks_our_gurl() {
 
 main() {
     test_install_honors_install_dir_environment_override
+    test_install_runs_when_piped_to_bash
     test_get_latest_version_falls_back_to_public_redirect
     test_get_latest_version_rejects_bare_v_from_redirect
     test_install_normalizes_explicit_versions

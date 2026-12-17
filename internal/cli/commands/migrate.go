@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/bsreeram08/apigent/internal/brand"
 	"github.com/bsreeram08/apigent/internal/project"
@@ -16,7 +17,35 @@ type migrationStep struct {
 	What   string `json:"what"`
 	From   string `json:"from"`
 	To     string `json:"to"`
-	Status string `json:"status"` // move, moved, nothing-to-move, destination-exists
+	Status string `json:"status"` // move, moved, nothing-to-move, destination-exists, managed-by-homebrew
+}
+
+// planBinaryMigration plans renaming the running binary, at exe, from gurl
+// to apigent. An old `gurl update` replaces the gurl binary in place, so
+// the new release keeps the old name and there is no apigent command. A
+// binary under a Homebrew Cellar is left to Homebrew.
+func planBinaryMigration(exe string) migrationStep {
+	step := migrationStep{What: "binary", Status: "nothing-to-move"}
+	if exe == "" {
+		return step
+	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = resolved
+	}
+	if !strings.EqualFold(strings.TrimSuffix(filepath.Base(exe), ".exe"), brand.LegacyName) {
+		return step
+	}
+	step.From = exe
+	step.To = filepath.Join(filepath.Dir(exe), brand.Name+filepath.Ext(exe))
+	switch {
+	case strings.Contains(filepath.ToSlash(exe), "/Cellar/"):
+		step.Status = "managed-by-homebrew"
+	case pathExists(step.To):
+		step.Status = "destination-exists"
+	default:
+		step.Status = "move"
+	}
+	return step
 }
 
 // planMigration lists the moves for home and, if projectDir is a legacy
@@ -55,6 +84,17 @@ func applyMigration(steps []migrationStep) error {
 		if steps[i].Status != "move" {
 			continue
 		}
+		if steps[i].What == "binary" {
+			if err := os.Rename(steps[i].From, steps[i].To); err != nil {
+				return fmt.Errorf("renaming %s to %s: %w", steps[i].From, steps[i].To, err)
+			}
+			// Scripts and MCP configs that call gurl keep working.
+			if err := os.Symlink(filepath.Base(steps[i].To), steps[i].From); err != nil {
+				return fmt.Errorf("linking %s to %s: %w", steps[i].From, steps[i].To, err)
+			}
+			steps[i].Status = "moved"
+			continue
+		}
 		if err := os.MkdirAll(filepath.Dir(steps[i].To), 0o755); err != nil {
 			return fmt.Errorf("migrating %s: %w", steps[i].What, err)
 		}
@@ -76,10 +116,12 @@ func pathExists(path string) bool {
 func MigrateCommand() *cli.Command {
 	return &cli.Command{
 		Name:  "migrate",
-		Usage: "Move data, config, plugins and the current project from gurl locations to apigent ones",
+		Usage: "Move data, config, plugins, the current project and a gurl binary to their apigent names",
 		Description: `Moves ~/.local/share/gurl, ~/.config/gurl, ~/.gurl/plugins and the current
-project's .gurl directory to their apigent names. Nothing is copied or
-deleted, and a location whose new name already exists is left alone.
+project's .gurl directory to their apigent names. A binary still named gurl
+(left by gurl update) becomes apigent, with gurl kept as a link to it.
+Nothing is copied or deleted, and a location whose new name already exists
+is left alone; a Homebrew binary is left to brew upgrade.
 apigent reads the old locations until you migrate, so this is optional.
 Releases of gurl before the rename do not read the new locations.`,
 		Flags: []cli.Flag{
@@ -97,6 +139,8 @@ Releases of gurl before the rename do not read the new locations.`,
 			}
 
 			steps := planMigration(home, projectDir)
+			exe, _ := os.Executable()
+			steps = append(steps, planBinaryMigration(exe))
 			dryRun := c.Bool("dry-run")
 			applyErr := error(nil)
 			if !dryRun {
@@ -115,6 +159,15 @@ Releases of gurl before the rename do not read the new locations.`,
 				return markReported(applyErr)
 			}
 
+			nothing := true
+			for _, s := range steps {
+				if s.Status != "nothing-to-move" {
+					nothing = false
+				}
+			}
+			if nothing {
+				fmt.Println("Nothing to migrate: everything already uses the " + brand.Name + " names.")
+			}
 			for _, s := range steps {
 				switch s.Status {
 				case "move":
@@ -123,6 +176,8 @@ Releases of gurl before the rename do not read the new locations.`,
 					fmt.Printf("✓ moved %-8s %s -> %s\n", s.What, s.From, s.To)
 				case "destination-exists":
 					fmt.Printf("- kept   %-8s %s (%s already exists)\n", s.What, s.From, s.To)
+				case "managed-by-homebrew":
+					fmt.Printf("- kept   %-8s %s (installed by Homebrew; see brew upgrade)\n", s.What, s.From)
 				}
 			}
 			return applyErr
