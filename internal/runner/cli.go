@@ -51,7 +51,7 @@ func CollectionRunCommand(db storage.DB, envStorage env.Store, opts ...Option) *
 			&cli.IntFlag{
 				Name:    "iterations",
 				Aliases: []string{"n"},
-				Usage:   "Number of times to run the collection",
+				Usage:   "Times to run the collection",
 				Value:   1,
 			},
 			&cli.DurationFlag{

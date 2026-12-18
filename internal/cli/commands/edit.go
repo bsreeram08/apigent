@@ -84,7 +84,7 @@ func EditCommand(db storage.DB) *cli.Command {
 			},
 			&cli.StringSliceFlag{
 				Name:  "extract",
-				Usage: "Add or replace an extraction rule. " + extractRuleUsage,
+				Usage: "Add or replace an extraction rule (as save --extract)",
 			},
 			&cli.StringSliceFlag{
 				Name:  "remove-extract",

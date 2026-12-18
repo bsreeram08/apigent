@@ -56,7 +56,7 @@ func SaveCommand(db storage.DB) *cli.Command {
 			&cli.StringFlag{
 				Name:    "format",
 				Aliases: []string{"f"},
-				Usage:   "Output format preference (auto|json|table)",
+				Usage:   "Output format (auto|json|table)",
 				Value:   "auto",
 			},
 			&cli.StringFlag{
