@@ -25,11 +25,11 @@ func recordFlags() []cli.Flag {
 	return []cli.Flag{
 		&cli.StringSliceFlag{
 			Name:  askFlag,
-			Usage: "Ask for this variable every run, hidden, never stored (= {{NAME:ask}})",
+			Usage: "Ask every run, hidden, never stored (= {{NAME:ask}})",
 		},
 		&cli.StringSliceFlag{
 			Name:  redactFlag,
-			Usage: "Mask a response value in records: jsonpath:$.a.b or header:NAME",
+			Usage: "Mask in records: jsonpath:$.a.b or header:NAME",
 		},
 		&cli.BoolFlag{
 			Name:  noRecordBodyFlag,

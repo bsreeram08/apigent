@@ -31,7 +31,7 @@ const diagBodyLimit = 4096
 func DiagCommand(db storage.DB, envs env.Store) *cli.Command {
 	return &cli.Command{
 		Name:      "diag",
-		Usage:     "Inspect one execution: request, variables, response, and what changed since the last success",
+		Usage:     "Inspect one execution: request, variables, response, changes since last success",
 		ArgsUsage: "<id>",
 		Flags: []cli.Flag{
 			&cli.StringFlag{

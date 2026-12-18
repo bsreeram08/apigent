@@ -15,7 +15,7 @@ func CodegenCommand(db storage.DB) *cli.Command {
 	return &cli.Command{
 		Name:    "codegen",
 		Aliases: []string{"cg"},
-		Usage:   "Generate code in various languages from a saved request",
+		Usage:   "Generate code from a saved request",
 		Flags: []cli.Flag{
 			&cli.StringFlag{
 				Name:     "lang",

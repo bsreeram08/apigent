@@ -49,7 +49,7 @@ func ExportCommand(db storage.DB) *cli.Command {
 			},
 			&cli.StringFlag{
 				Name:  "passphrase",
-				Usage: "Passphrase for encrypting collection secrets",
+				Usage: "Passphrase for collection secrets",
 			},
 		},
 		Action: func(ctx context.Context, c *cli.Command) error {

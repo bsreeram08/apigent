@@ -45,7 +45,7 @@ func WSCommand(db storage.DB) *cli.Command {
 			&cli.BoolFlag{
 				Name:    "color",
 				Aliases: []string{"c"},
-				Usage:   "Enable syntax highlighting",
+				Usage:   "Syntax highlighting",
 			},
 			&cli.BoolFlag{
 				Name:    "timestamp",
@@ -61,18 +61,18 @@ func WSCommand(db storage.DB) *cli.Command {
 			&cli.BoolFlag{
 				Name:    "reconnect",
 				Aliases: []string{"r"},
-				Usage:   "Enable auto-reconnect on disconnect",
+				Usage:   "Reconnect on disconnect",
 			},
 			&cli.IntFlag{
 				Name:  "max-retries",
-				Usage: "Maximum reconnection attempts",
+				Usage: "Reconnect attempts",
 				Value: 3,
 			},
 			// TLS flags
 			&cli.BoolFlag{
 				Name:    "insecure",
 				Aliases: []string{"k"},
-				Usage:   "Skip TLS verification (use for testing only)",
+				Usage:   "Skip TLS verification (testing only)",
 			},
 			&cli.StringFlag{
 				Name:  "cacert",

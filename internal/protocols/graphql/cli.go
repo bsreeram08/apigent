@@ -47,7 +47,7 @@ func GraphQLCommand(db storage.DB) *cli.Command {
 			&cli.BoolFlag{
 				Name:    "color",
 				Aliases: []string{"c"},
-				Usage:   "Enable syntax highlighting",
+				Usage:   "Syntax highlighting",
 			},
 		},
 		Action: func(ctx context.Context, c *cli.Command) error {

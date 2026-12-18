@@ -52,12 +52,12 @@ func RunCommand(db storage.DB, envStorage env.Store, runnerOpts ...runner.Option
 			&cli.StringFlag{
 				Name:    "env",
 				Aliases: []string{"e"},
-				Usage:   "Environment name to use for variable substitution",
+				Usage:   "Environment",
 			},
 			&cli.StringSliceFlag{
 				Name:    "var",
 				Aliases: []string{"v"},
-				Usage:   "Variable substitution (--var key=value)",
+				Usage:   "Variable (key=value)",
 			},
 			&cli.StringFlag{
 				Name:    "format",
@@ -76,16 +76,16 @@ func RunCommand(db storage.DB, envStorage env.Store, runnerOpts ...runner.Option
 			},
 			&cli.StringFlag{
 				Name:  "timeout",
-				Usage: "Request timeout (e.g., 5s, 1m, 30s)",
+				Usage: "Request timeout (e.g. 5s)",
 			},
 			&cli.BoolFlag{
 				Name:    "chain",
 				Aliases: []string{"ch"},
-				Usage:   "Enable request chaining via setNextRequest",
+				Usage:   "Follow setNextRequest from scripts",
 			},
 			&cli.BoolFlag{
 				Name:  "persist",
-				Usage: "Persist extracted/script variables back to the selected environment",
+				Usage: "Write extracted/script variables back to their origin",
 			},
 			&cli.BoolFlag{
 				Name:  "dry-run",
@@ -94,16 +94,16 @@ func RunCommand(db storage.DB, envStorage env.Store, runnerOpts ...runner.Option
 			&cli.StringSliceFlag{
 				Name:    "assert",
 				Aliases: []string{"a"},
-				Usage:   "Assertion to evaluate (e.g., status=200, body contains success)",
+				Usage:   "Assertion: status=200, body contains ok (repeatable)",
 			},
 			&cli.BoolFlag{
 				Name:  "fail",
-				Usage: "Exit non-zero when the response status is not 2xx (body is still printed)",
+				Usage: "Exit 1 on a non-2xx status (body still printed)",
 			},
 			&cli.StringFlag{
 				Name:    "data",
 				Aliases: []string{"d"},
-				Usage:   "Data file (CSV or JSON) for data-driven iteration",
+				Usage:   "CSV or JSON data file: one run per row",
 			},
 			&cli.BoolFlag{
 				Name:    "json",

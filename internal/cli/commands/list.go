@@ -55,7 +55,7 @@ func ListCommand(db storage.DB) *cli.Command {
 			&cli.StringFlag{
 				Name:    "format",
 				Aliases: []string{"f"},
-				Usage:   "table (folder tree) or list (name, method, collection per line, tab-separated)",
+				Usage:   "table (folder tree) or list (tab-separated lines)",
 				Value:   "table",
 			},
 			&cli.IntFlag{

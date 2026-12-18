@@ -22,13 +22,13 @@ func ImportCommand(db storage.DB) *cli.Command {
 	return &cli.Command{
 		Name:      "import",
 		Aliases:   []string{"imp"},
-		Usage:     "Import requests from external formats (OpenAPI, Insomnia, Bruno, Postman, HAR)",
+		Usage:     "Import requests (OpenAPI, Insomnia, Bruno, Postman, HAR)",
 		ArgsUsage: "<path>",
 		Flags: []cli.Flag{
 			&cli.BoolFlag{
 				Name:    "force",
 				Aliases: []string{"f"},
-				Usage:   "Overwrite existing requests with the same name",
+				Usage:   "Overwrite requests with the same name",
 			},
 			&cli.StringFlag{
 				Name:    "format",
