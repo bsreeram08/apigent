@@ -292,6 +292,17 @@ A failed run has `error`, `failure_phase` and, for resolution problems, a `probl
 | 1 | Error: not found, resolution problems, transport, script, extraction or assertion failure, non-2xx with `--fail`. |
 | 2 | Usage: missing argument with `--no-input`, conflicting flags, `--reveal` in agent mode. |
 
+`compare` runs one request in two environments and prints only the differences, so an agent can check beta against production, or production before and after a deploy, without reading two full responses:
+
+```bash
+apigent compare get-config --env beta --env prod --ignore '$.requestId' --json
+# {"request":"get-config","ok":true,"same":false,"status_same":true,
+#  "a":{"environment":"beta",...},"b":{"environment":"prod",...},
+#  "body":{"format":"json","changes":[{"op":"replace","path":"/version","old_value":"1.4.2","value":"1.4.1"}]}}
+```
+
+Both runs are recorded, secrets of both environments are masked, and `--ignore` skips fields that always change (`$.items[*].updatedAt`). It exits 0 when the responses differ; add `--fail` to exit 1 instead.
+
 `collection run` uses its own codes: 0 all passed, 1 a request failed (or was skipped, with `--ci`), 2 runtime error, 3 empty or missing collection. `exec` exits with the command's code.
 
 Work with names, not secrets: have a human create environments with `KEY=-`, then let the agent run `apigent run <name> --env <env>`. Never pass live tokens through `--var`.
