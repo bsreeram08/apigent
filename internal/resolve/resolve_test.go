@@ -537,3 +537,44 @@ func TestCLISecretsAreSecret(t *testing.T) {
 		t.Fatalf("got %+v", vars)
 	}
 }
+
+func TestFillValuesFillsFromScopesAndRefs(t *testing.T) {
+	s := Scopes{
+		Env:        map[string]string{"BASE": "https://x.test", "TOKEN": "sk-test-123"},
+		EnvSecrets: map[string]bool{"TOKEN": true},
+		CLI:        map[string]string{"amount": "100"},
+	}
+	refs := map[string]Var{
+		"login.body.token": {Value: "tok-1", Secret: true},
+		"order.body.id":    {Value: "o-9"},
+	}
+	got, problems := FillValues(map[string]string{
+		"auth":    "Bearer {{login.body.token}}",
+		"orderId": "{{order.body.id}}",
+		"url":     "{{BASE}}/orders/{{order.body.id}}?amount={{amount}}",
+		"key":     "{{TOKEN}}",
+		"plain":   "literal",
+	}, s, refs)
+	if len(problems) != 0 {
+		t.Fatalf("problems: %v", problems)
+	}
+	want := map[string]Var{
+		"auth":    {Value: "Bearer tok-1", Origin: OriginCLI, Secret: true},
+		"orderId": {Value: "o-9", Origin: OriginCLI},
+		"url":     {Value: "https://x.test/orders/o-9?amount=100", Origin: OriginCLI},
+		"key":     {Value: "sk-test-123", Origin: OriginCLI, Secret: true},
+		"plain":   {Value: "literal", Origin: OriginCLI},
+	}
+	for key, w := range want {
+		if got[key] != w {
+			t.Errorf("%s = %+v, want %+v", key, got[key], w)
+		}
+	}
+}
+
+func TestFillValuesReportsMissingRefs(t *testing.T) {
+	_, problems := FillValues(map[string]string{"orderId": "{{order.body.id}}"}, Scopes{}, nil)
+	if len(problems) != 1 || problems[0].Kind != ProblemMissing || problems[0].Variable != "order.body.id" || problems[0].Location != "var orderId" {
+		t.Fatalf("problems = %+v", problems)
+	}
+}

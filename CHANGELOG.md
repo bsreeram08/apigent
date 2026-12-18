@@ -1,5 +1,15 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- `flow run FILE` runs a flow: saved requests in order, from a YAML file (`name`, `steps` with `id`, `request`, `vars`, `assert`). A step's vars can use values from earlier responses: `{{STEP.status}}`, `{{STEP.header.NAME}}`, `{{STEP.body}}`, `{{STEP.body.PATH}}`. Steps run in file order and the flow stops at the first failed step; `--until STEP` stops early and `--dry-run` checks the file and its requests without sending anything. References to unknown or later steps are errors before anything is sent. A value from a masked field stays masked in later steps' records and agent-mode output. Protected environments are checked for every step up front, and an agent cannot set an ask variable through a flow. `--json` prints one object with each step's `run --json` fields.
+
+### Changed
+
+- Shorter help for many flags, to keep `apigent docs --json` under its 32KB budget.
+
 ## [v0.9.7] - 2026-12-18
 
 ### Added
