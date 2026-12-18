@@ -270,14 +270,21 @@ func StatusAsserted(results []assertions.Result) bool {
 
 // WithCollectionRules returns req with the response redact rules of its
 // collection added to its own, so the execution record and agent-mode
-// output mask them too; req itself when there are none.
-func WithCollectionRules(db storage.DB, req *types.SavedRequest) *types.SavedRequest {
+// output mask them too; req itself when there are none. A collection with
+// locked secrets is read as stored (its rules are not encrypted); when that
+// fails too, the error says the request must not run.
+func WithCollectionRules(db storage.DB, req *types.SavedRequest) (*types.SavedRequest, error) {
 	if db == nil || req == nil || req.Collection == "" {
-		return req
+		return req, nil
 	}
 	collection, err := db.GetCollectionByName(req.Collection)
+	if storage.IsCollectionLocked(err) {
+		if collection, err = db.GetRawCollectionByName(req.Collection); err != nil {
+			return req, fmt.Errorf("cannot read the redact rules of collection %q: %w", req.Collection, err)
+		}
+	}
 	if err != nil || collection == nil || len(collection.RedactResponse) == 0 {
-		return req
+		return req, nil
 	}
 	merged := *req
 	merged.RedactResponse = append([]string(nil), req.RedactResponse...)
@@ -286,5 +293,5 @@ func WithCollectionRules(db storage.DB, req *types.SavedRequest) *types.SavedReq
 			merged.RedactResponse = append(merged.RedactResponse, rule)
 		}
 	}
-	return &merged
+	return &merged, nil
 }
