@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -84,6 +85,10 @@ func CollectionRunCommand(db storage.DB, envStorage env.Store, opts ...Option) *
 				Name:  "ci",
 				Usage: "CI mode: treat skipped requests as failures (exit 1)",
 			},
+			&cli.StringFlag{
+				Name:  "confirm-env",
+				Usage: "Protected environment's name: send writes without asking (not in agent mode)",
+			},
 			&cli.BoolFlag{
 				Name:    "json",
 				Aliases: []string{"j"},
@@ -143,9 +148,23 @@ func CollectionRunCommand(db storage.DB, envStorage env.Store, opts ...Option) *
 
 			ciMode := c.Bool("ci")
 
+			if runner.protectGuard != nil && !config.DryRun && envName != "" {
+				if e, err := envStorage.GetEnvByName(envName); err == nil && e != nil {
+					requests, err := db.ListRequests(&storage.ListOptions{Collection: name})
+					if err != nil {
+						return fmt.Errorf("failed to list collection: %w", err)
+					}
+					check := runner.protectGuard(c, e)
+					if err := check(requests); err != nil {
+						return err
+					}
+					config.CheckRequests = check
+				}
+			}
+
 			results, runErr := runner.Run(ctx, config)
 			if runErr != nil {
-				if jsonOut {
+				if jsonOut && !alreadyReported(runErr) {
 					_ = writeCollectionRunJSON(os.Stdout, map[string]any{"ok": false, "error": runErr.Error()})
 				}
 				fmt.Fprintf(os.Stderr, "collection run failed: %v\n", runErr)
@@ -394,4 +413,11 @@ func printSummary(out *os.File, results []RunResult) {
 		fmt.Fprintf(out, "Total: %d | Passed: %d | Failed: %d | Skipped: %d\n",
 			totalRequests, totalPassed, totalFailed, totalSkipped)
 	}
+}
+
+// alreadyReported reports whether err was already printed as JSON by the
+// check that raised it (see commands.markReported).
+func alreadyReported(err error) bool {
+	var r interface{ Reported() bool }
+	return errors.As(err, &r) && r.Reported()
 }

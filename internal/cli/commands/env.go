@@ -38,6 +38,10 @@ func EnvCommand(db env.Store) *cli.Command {
 						Aliases: []string{"s"},
 						Usage:   "Mark variable as secret (KEY name, can repeat)",
 					},
+					&cli.BoolFlag{
+						Name:  "protected",
+						Usage: "Protect the environment (see env protect)",
+					},
 				},
 				Action: func(ctx context.Context, c *cli.Command) error {
 					args := c.Args()
@@ -45,8 +49,14 @@ func EnvCommand(db env.Store) *cli.Command {
 						return fmt.Errorf("environment name argument is required")
 					}
 					name := args.Get(0)
+					// The database store would replace an environment of the
+					// same name, protection and all.
+					if existing, err := db.GetEnvByName(name); err == nil && existing != nil && existing.Protected {
+						return cli.Exit(fmt.Sprintf("environment %q exists and is protected; a person can unprotect it first", name), 2)
+					}
 
 					newEnv := env.NewEnvironment(name, "")
+					newEnv.Protected = c.Bool("protected")
 
 					vars, err := parseVarAssignments(c, c.StringSlice("var"))
 					if err != nil {
@@ -90,11 +100,12 @@ func EnvCommand(db env.Store) *cli.Command {
 						type envSummary struct {
 							Name      string `json:"name"`
 							Active    bool   `json:"active"`
+							Protected bool   `json:"protected,omitempty"`
 							Variables int    `json:"variables"`
 						}
 						out := make([]envSummary, 0, len(envs))
 						for _, e := range envs {
-							out = append(out, envSummary{Name: e.Name, Active: e.Name == activeEnv, Variables: len(e.Variables)})
+							out = append(out, envSummary{Name: e.Name, Active: e.Name == activeEnv, Protected: e.Protected, Variables: len(e.Variables)})
 						}
 						data, err := json.MarshalIndent(out, "", "  ")
 						if err != nil {
@@ -119,7 +130,11 @@ func EnvCommand(db env.Store) *cli.Command {
 							activeMarker = "*"
 						}
 						varCount := len(e.Variables)
-						fmt.Printf("│  %-13s %s        %d\n", e.Name, activeMarker, varCount)
+						protected := ""
+						if e.Protected {
+							protected = "  (protected)"
+						}
+						fmt.Printf("│  %-13s %s        %d%s\n", e.Name, activeMarker, varCount, protected)
 					}
 
 					fmt.Println("└──────────────────────────────────────────────────────────┘")
@@ -173,6 +188,9 @@ func EnvCommand(db env.Store) *cli.Command {
 					}
 					if env == nil {
 						return fmt.Errorf("environment '%s' not found", name)
+					}
+					if err := refuseProtectedChange(c, env, "delete"); err != nil {
+						return err
 					}
 					if !c.Bool("yes") && len(env.Variables) > 0 && canPrompt(c, envDeleteIsInteractive) {
 						fmt.Printf("Environment %q has %s. Delete it? [y/N] ", name, pluralizeCount(len(env.Variables), "variable", "variables"))
@@ -230,9 +248,10 @@ func EnvCommand(db env.Store) *cli.Command {
 						out := struct {
 							Name      string            `json:"name"`
 							ID        string            `json:"id"`
+							Protected bool              `json:"protected,omitempty"`
 							Variables map[string]string `json:"variables"`
 							Secrets   []string          `json:"secrets"`
-						}{Name: env.Name, ID: env.ID, Variables: make(map[string]string, len(env.Variables)), Secrets: []string{}}
+						}{Name: env.Name, ID: env.ID, Protected: env.Protected, Variables: make(map[string]string, len(env.Variables)), Secrets: []string{}}
 						for k, v := range env.Variables {
 							if env.IsSecret(k) {
 								out.Secrets = append(out.Secrets, k)
@@ -256,6 +275,9 @@ func EnvCommand(db env.Store) *cli.Command {
 
 					fmt.Printf("Environment: %s\n", env.Name)
 					fmt.Printf("ID: %s\n", env.ID)
+					if env.Protected {
+						fmt.Println("Protected: yes (agent mode sends only GET, HEAD and OPTIONS; other requests ask to confirm)")
+					}
 					if len(env.Variables) == 0 {
 						fmt.Println("Variables: (none)")
 					} else {
@@ -303,6 +325,9 @@ func EnvCommand(db env.Store) *cli.Command {
 						return fmt.Errorf("environment '%s' not found", name)
 					}
 
+					if err := refuseProtectedChange(c, env, "change"); err != nil {
+						return err
+					}
 					varPairs := c.StringSlice("var")
 					positionalPairs, err := parseEnvSetArgs(args)
 					if err != nil {
@@ -363,6 +388,9 @@ func EnvCommand(db env.Store) *cli.Command {
 						return fmt.Errorf("environment '%s' not found", name)
 					}
 
+					if err := refuseProtectedChange(c, env, "change"); err != nil {
+						return err
+					}
 					var missing []string
 					for _, key := range keys {
 						if _, ok := env.Variables[key]; !ok {
@@ -381,6 +409,56 @@ func EnvCommand(db env.Store) *cli.Command {
 					}
 					return nil
 				},
+			},
+			{
+				Name:      "protect",
+				Usage:     "Agent mode may only read it (GET, HEAD, OPTIONS); people confirm writes",
+				UsageText: "apigent env protect <env>",
+				Flags:     []cli.Flag{&cli.BoolFlag{Name: "json", Aliases: []string{"j"}, Usage: "JSON output"}},
+				Action: jsonAction(func(ctx context.Context, c *cli.Command) error {
+					e, err := envArg(db, c)
+					if err != nil {
+						return err
+					}
+					if !e.Protected {
+						e.Protected = true
+						if err := db.SaveEnv(e); err != nil {
+							return fmt.Errorf("failed to update environment: %w", err)
+						}
+					}
+					return printProtection(c, e, "✓ Environment '%s' is protected\n")
+				}),
+			},
+			{
+				Name:      "unprotect",
+				Usage:     "Remove protection; a person at a terminal confirms",
+				UsageText: "apigent env unprotect <env>",
+				Flags:     []cli.Flag{&cli.BoolFlag{Name: "json", Aliases: []string{"j"}, Usage: "JSON output"}},
+				Action: jsonAction(func(ctx context.Context, c *cli.Command) error {
+					e, err := envArg(db, c)
+					if err != nil {
+						return err
+					}
+					if !e.Protected {
+						return printProtection(c, e, "Environment '%s' is not protected\n")
+					}
+					if err := refuseProtectedChange(c, e, "unprotect"); err != nil {
+						return err
+					}
+					if !canPrompt(c, protectedConfirmIsInteractive) {
+						return cli.Exit(fmt.Sprintf("environment %q: unprotect needs a person at a terminal to confirm", e.Name), 2)
+					}
+					fmt.Fprintf(os.Stderr, "Type the environment name to remove its protection: ")
+					answer, _ := bufio.NewReader(commandReader(c)).ReadString('\n')
+					if strings.TrimSpace(answer) != e.Name {
+						return fmt.Errorf("not confirmed: environment '%s' is still protected", e.Name)
+					}
+					e.Protected = false
+					if err := db.SaveEnv(e); err != nil {
+						return fmt.Errorf("failed to update environment: %w", err)
+					}
+					return printProtection(c, e, "✓ Environment '%s' is no longer protected\n")
+				}),
 			},
 			{
 				Name:    "import",
@@ -418,6 +496,9 @@ func EnvCommand(db env.Store) *cli.Command {
 					if envObj == nil {
 						envObj = env.NewEnvironment(name, "")
 					}
+					if err := refuseProtectedChange(c, envObj, "change"); err != nil {
+						return err
+					}
 
 					for k, v := range vars {
 						envObj.SetVariable(k, v)
@@ -433,6 +514,29 @@ func EnvCommand(db env.Store) *cli.Command {
 			},
 		},
 	}
+}
+
+// printProtection prints whether e is protected: {"ok","environment",
+// "protected"} in JSON mode, otherwise text (a format with the name).
+func printProtection(c *cli.Command, e *env.Environment, text string) error {
+	if jsonOutput(c) {
+		return writeJSONLine(os.Stdout, map[string]any{"ok": true, "environment": e.Name, "protected": e.Protected})
+	}
+	fmt.Printf(text, e.Name)
+	return nil
+}
+
+// envArg returns the environment named by the first argument of c.
+func envArg(db env.Store, c *cli.Command) (*env.Environment, error) {
+	if c.Args().Len() < 1 {
+		return nil, fmt.Errorf("environment name argument is required")
+	}
+	name := c.Args().Get(0)
+	e, err := db.GetEnvByName(name)
+	if err != nil || e == nil {
+		return nil, fmt.Errorf("environment '%s' not found", name)
+	}
+	return e, nil
 }
 
 func parseEnvSetArgs(args cli.Args) ([]string, error) {

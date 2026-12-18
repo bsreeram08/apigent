@@ -20,6 +20,7 @@ import (
 	"github.com/bsreeram08/apigent/internal/storage"
 	"github.com/bsreeram08/apigent/internal/storage/memstore"
 	"github.com/bsreeram08/apigent/pkg/types"
+	"sync"
 )
 
 // mockDB keeps requests and history in maps tests inspect directly;
@@ -2884,5 +2885,73 @@ func TestAttemptRecordExpectedErrorStatusIsNotAFailure(t *testing.T) {
 	unexpected := Attempt{Saved: &types.SavedRequest{Name: "locked"}, Response: &client.Response{StatusCode: 402}}
 	if rec := unexpected.Record(); !rec.Failed() {
 		t.Error("a 402 without a status assertion is still a failure")
+	}
+}
+
+func TestRunnerChecksReloadedRequestsBeforeSending(t *testing.T) {
+	originalWatchOptions := collectionRunWatchOptions
+	collectionRunWatchOptions = storage.CollectionWatchOptions{PollInterval: 5 * time.Millisecond, Debounce: 15 * time.Millisecond}
+	defer func() { collectionRunWatchOptions = originalWatchOptions }()
+
+	var methods []string
+	var mu sync.Mutex
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		methods = append(methods, r.Method)
+		mu.Unlock()
+	}))
+	defer ts.Close()
+
+	base := storage.NewLMDBWithPath(filepath.Join(t.TempDir(), "gurl.db"))
+	if err := base.Open(); err != nil {
+		t.Fatalf("failed to open db: %v", err)
+	}
+	defer base.Close()
+	proj, err := project.Init(t.TempDir())
+	if err != nil {
+		t.Fatalf("Init failed: %v", err)
+	}
+	db := storage.NewProjectDB(base, storage.NewFileStore(proj))
+	if err := db.SaveCollection(types.NewCollection("watched")); err != nil {
+		t.Fatalf("SaveCollection failed: %v", err)
+	}
+	req := &types.SavedRequest{ID: "req-1", Name: "becomes a write", URL: ts.URL, Method: "GET", Collection: "watched"}
+	if err := db.SaveRequest(req); err != nil {
+		t.Fatalf("SaveRequest failed: %v", err)
+	}
+	time.AfterFunc(40*time.Millisecond, func() {
+		req.Method = "POST"
+		req.UpdatedAt = time.Now().Unix()
+		_ = db.SaveRequest(req)
+	})
+
+	var checked [][]string
+	refusal := errors.New("refused: POST to protected environment")
+	_, err = NewRunner(db, env.NewMemoryStore()).Run(context.Background(), RunConfig{
+		CollectionName: "watched",
+		Iterations:     2,
+		Delay:          120 * time.Millisecond,
+		CheckRequests: func(reqs []*types.SavedRequest) error {
+			var got []string
+			for _, r := range reqs {
+				got = append(got, r.Method)
+			}
+			checked = append(checked, got)
+			if got[0] == "POST" {
+				return refusal
+			}
+			return nil
+		},
+	})
+	if !errors.Is(err, refusal) {
+		t.Fatalf("Run should stop with the check's error, got %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(methods) != 1 || methods[0] != "GET" {
+		t.Fatalf("only the first GET may be sent, server saw %v", methods)
+	}
+	if len(checked) != 1 || checked[0][0] != "POST" {
+		t.Fatalf("the reloaded list should be checked once, got %v", checked)
 	}
 }
