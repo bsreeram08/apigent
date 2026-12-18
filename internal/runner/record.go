@@ -122,15 +122,17 @@ func (a Attempt) secrets() []string {
 	return append(redact.ScopeSecrets(a.Scopes, a.Updates), redact.SavedRequestSecrets(a.Saved)...)
 }
 
-// perRunValues are the values of a's ask variables and of the CLI values
-// marked secret (typed at a hidden prompt or passed on stdin), both as the
-// request was resolved and as they stand after the attempt: an extraction
-// or script may have overwritten one after the original was sent.
+// perRunValues are the values of a's ask variables, of the CLI values
+// marked secret (typed at a hidden prompt or passed on stdin), and of the
+// runtime values marked secret (taken from a redacted field by an earlier
+// flow step), both as the request was resolved and as they stand after the
+// attempt: an extraction or script may have overwritten one after the
+// original was sent.
 func (a Attempt) perRunValues() []string {
 	var values []string
 	for _, vars := range []map[string]resolve.Var{a.Vars, resolve.Vars(a.Scopes)} {
 		for key, v := range vars {
-			if (a.Scopes.Ask[key] || (v.Origin == resolve.OriginCLI && a.Scopes.CLISecrets[key])) && v.Value != "" {
+			if (a.Scopes.Ask[key] || (v.Origin == resolve.OriginCLI && a.Scopes.CLISecrets[key]) || a.Scopes.Runtime[key].Secret) && v.Value != "" {
 				values = append(values, v.Value)
 			}
 		}

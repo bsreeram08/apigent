@@ -290,6 +290,7 @@ func TestFlowKeepsSecretsSecretAcrossSteps(t *testing.T) {
 	}
 	saveTestRequest(t, fx.db, &types.SavedRequest{Name: "use-session", Method: "POST", URL: "{{BASE}}/orders", Body: `{"ref":"{{session}}"}`})
 	saveTestRequest(t, fx.db, &types.SavedRequest{Name: "echo-key", Method: "POST", URL: "{{BASE}}/echo", Body: `{"k":"{{carry}}"}`})
+	saveTestRequest(t, fx.db, &types.SavedRequest{Name: "echo-session", Method: "POST", URL: "{{BASE}}/echo", Body: `{"s":"{{session}}"}`})
 	f := `
 name: secrets
 steps:
@@ -301,6 +302,8 @@ steps:
   - id: echo
     request: echo-key
     vars: {carry: "{{API_TOKEN}}"}
+  - id: echo2
+    request: echo-session
 `
 	got, stdout, err := fx.run(t, writeFlow(t, f), "--env", "beta")
 	if err != nil || got["ok"] != true {
@@ -309,7 +312,8 @@ steps:
 	if seen := fx.requests(); !strings.Contains(seen[1], flowToken) || !strings.Contains(seen[2], "sk-test-flow-env-55") {
 		t.Fatalf("the values must reach the server: %v", seen)
 	}
-	for name, secret := range map[string]string{"login": flowToken, "use-session": flowToken, "echo-key": "sk-test-flow-env-55"} {
+	// echo-session's response echoes the extracted token back.
+	for name, secret := range map[string]string{"login": flowToken, "use-session": flowToken, "echo-key": "sk-test-flow-env-55", "echo-session": flowToken} {
 		if records := fx.recordsOf(t, name); strings.Contains(records, secret) {
 			t.Errorf("%s's record holds a secret: %s", name, records)
 		}
