@@ -412,7 +412,7 @@ func EnvCommand(db env.Store) *cli.Command {
 			},
 			{
 				Name:      "protect",
-				Usage:     "Agent mode may only read it (GET, HEAD, OPTIONS), not change it; people confirm writes",
+				Usage:     "Agent mode may only read it (GET, HEAD, OPTIONS); people confirm writes",
 				UsageText: "apigent env protect <env>",
 				Flags:     []cli.Flag{&cli.BoolFlag{Name: "json", Aliases: []string{"j"}, Usage: "JSON output"}},
 				Action: jsonAction(func(ctx context.Context, c *cli.Command) error {
