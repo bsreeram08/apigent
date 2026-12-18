@@ -225,7 +225,7 @@ func ReceiveCommand(db storage.DB) *cli.Command {
 		ArgsUsage: "<path|->",
 		Flags: []cli.Flag{
 			&cli.StringSliceFlag{Name: "identity", Aliases: []string{"i"}, Usage: "Private key to decrypt with (repeatable; default: $APIGENT_SHARE_IDENTITY, ~/.ssh/id_ed25519, ~/.ssh/id_rsa)"},
-			&cli.BoolFlag{Name: "force", Aliases: []string{"f"}, Usage: "Overwrite existing requests with the same name"},
+			&cli.BoolFlag{Name: "force", Aliases: []string{"f"}, Usage: "Overwrite requests with the same name"},
 			&cli.BoolFlag{Name: "dry-run", Usage: "Show the bundle's contents without importing"},
 			&cli.BoolFlag{Name: "yes", Aliases: []string{"y"}, Usage: "Import without asking for confirmation"},
 			&cli.BoolFlag{Name: "require-signed", Usage: "Refuse unsigned bundles and signers GitHub can't confirm"},

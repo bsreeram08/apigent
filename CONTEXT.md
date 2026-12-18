@@ -43,6 +43,13 @@ Resolving a saved request and showing the result without sending it.
 **Persist**:
 Writing variables extracted from a response, or set by a script, back to their variable origin.
 
+**Flow**:
+A YAML file of ordered steps, each running a saved request by name with its own vars, that can use values from earlier steps' responses. It stops at the first failed step.
+_Avoid_: workflow, scenario, pipeline
+
+**Step reference**:
+A placeholder in a flow step's vars that names part of an earlier step's response: `{{STEP.status}}`, `{{STEP.header.NAME}}`, `{{STEP.body}}` or `{{STEP.body.PATH}}`. It is filled through request resolution; a value that cannot be found is a resolution problem.
+
 **Execution record**:
 What `history`, `diag`, `timeline` and `diff` read: one run of a saved request as sent and received, with secrets, ask variables and the request's redacted response values masked before it is saved.
 

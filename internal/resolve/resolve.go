@@ -323,6 +323,42 @@ func Resolve(req *types.SavedRequest, s Scopes, o Options) (Resolved, Problems) 
 	return Resolved{Request: out, Vars: vars}, f.problems
 }
 
+// FillValues fills the placeholders in values, a flow step's vars, from
+// the scopes s and refs in a single pass, as Resolve fills a request. refs
+// are named values that are not variables, such as the outputs of earlier
+// flow steps ("login.body.token"); a ref wins over a variable of the same
+// name. Each problem's Location is "var KEY".
+//
+// The filled values are meant to be the CLI scope of the step's request:
+// their origin is OriginCLI, and a value is secret when a variable or ref
+// it used was secret. Values are filled even when some placeholders are
+// missing; they must not be used when problems were reported.
+func FillValues(values map[string]string, s Scopes, refs map[string]Var) (map[string]Var, Problems) {
+	known := Vars(s)
+	for name, v := range refs {
+		known[name] = v
+	}
+	f := &filler{values: make(map[string]string, len(known)), dynamic: template.DynamicResolve}
+	for name, v := range known {
+		f.values[name] = v.Value
+	}
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	out := make(map[string]Var, len(values))
+	for _, key := range keys {
+		text := values[key]
+		secret := false
+		for _, name := range template.ExtractVarNames(text) {
+			secret = secret || known[name].Secret
+		}
+		out[key] = Var{Value: f.fill("var "+key, text), Origin: OriginCLI, Secret: secret}
+	}
+	return out, f.problems
+}
+
 type filler struct {
 	values   map[string]string
 	dynamic  template.Dynamic

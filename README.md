@@ -213,6 +213,41 @@ In a project, environments and collections (with their requests) live in `.apige
 
 `.apigent/.gitignore` keeps the local `collection.key` files out of git. To share secrets, use `apigent collection export --passphrase` and `apigent collection import --passphrase`. In CI, set `APIGENT_IMPORT_PASSPHRASE` instead.
 
+### Flows
+
+A flow runs saved requests in order and passes values from one response to the next request. Write it as YAML and keep it in your repo:
+
+```yaml
+# checkout.yaml
+name: checkout
+steps:
+  - id: login
+    request: auth-login
+  - id: order
+    request: create-order
+    vars:
+      token: "{{login.body.access_token}}"
+    assert: ["status=201"]
+  - id: pay
+    request: pay-order
+    vars:
+      orderId: "{{order.body.data.id}}"
+      location: "{{order.header.Location}}"
+```
+
+```bash
+apigent flow run checkout.yaml --env staging              # ✓/✗ per step, stops at the first failure
+apigent flow run checkout.yaml --env staging --until order
+apigent flow run checkout.yaml --dry-run                  # check the file and requests, send nothing
+apigent flow run checkout.yaml --env staging --json       # {"flow","ok","steps":[{"step",...run --json fields}],"not_run"}
+```
+
+- A step's `vars` set the request's variables for that step, over `--var` values. They can use environment and collection variables and, from earlier steps, `{{STEP.status}}`, `{{STEP.header.NAME}}`, `{{STEP.body}}` or `{{STEP.body.PATH}}` (`{{order.body.items[0].id}}`).
+- Steps run in file order. A reference to a step that runs later, or to a step that does not exist, is an error before anything is sent. A missing value fails the step and says which one.
+- Values extracted by a request's own `--extract` rules are available to the steps after it, as in `collection run`.
+- A value taken from a masked field (a `--redact` rule, a secret, a header such as `Set-Cookie`) stays secret in later steps and is masked in their records. The same saved request can appear in any number of flows.
+- A protected environment is checked for every step before the first is sent.
+
 ### Diagnosing failures and history
 
 Every `run`, `collection run` and shell send is recorded, including attempts that never got a response. Dry runs are not recorded.
@@ -357,6 +392,7 @@ This is a guardrail against mistakes, not a security boundary: an agent with a s
 | `env` | Manage environments |
 | `exec` | Run a command with an environment's variables injected |
 | `collection` | Manage and run collections |
+| `flow run` | Run saved requests in order, passing values between them |
 | `sequence` | Set execution order within a collection |
 | `extract` | Test extraction rules against a sample response |
 | `auth` | List authentication types and their parameters |

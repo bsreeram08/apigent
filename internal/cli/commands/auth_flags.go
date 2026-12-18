@@ -13,11 +13,11 @@ func authConfigFlags() []cli.Flag {
 	return []cli.Flag{
 		&cli.StringFlag{
 			Name:  "auth",
-			Usage: "Authentication type (basic|bearer|apikey|oauth1|oauth2|awsv4|digest|ntlm|none)",
+			Usage: "Auth type: basic|bearer|apikey|oauth1|oauth2|awsv4|digest|ntlm|none",
 		},
 		&cli.StringSliceFlag{
 			Name:  "auth-param",
-			Usage: "Authentication parameter (format: KEY=VALUE, can repeat)",
+			Usage: "Auth parameter KEY=VALUE (repeatable)",
 		},
 	}
 }

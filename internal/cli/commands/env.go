@@ -36,7 +36,7 @@ func EnvCommand(db env.Store) *cli.Command {
 					&cli.StringSliceFlag{
 						Name:    "secret",
 						Aliases: []string{"s"},
-						Usage:   "Mark variable as secret (KEY name, can repeat)",
+						Usage:   "Mark KEY secret (repeatable)",
 					},
 					&cli.BoolFlag{
 						Name:  "protected",
@@ -307,7 +307,7 @@ func EnvCommand(db env.Store) *cli.Command {
 					&cli.StringSliceFlag{
 						Name:    "secret",
 						Aliases: []string{"s"},
-						Usage:   "Mark variable as secret (KEY name, can repeat)",
+						Usage:   "Mark KEY secret (repeatable)",
 					},
 				},
 				Action: func(ctx context.Context, c *cli.Command) error {

@@ -37,7 +37,7 @@ func GRPCCommand(db storage.DB) *cli.Command {
 			&cli.StringFlag{
 				Name:    "data-file",
 				Aliases: []string{"f"},
-				Usage:   "Path to file containing JSON request data",
+				Usage:   "File with JSON request data",
 			},
 			&cli.StringFlag{
 				Name:    "call-type",
@@ -53,7 +53,7 @@ func GRPCCommand(db storage.DB) *cli.Command {
 			&cli.StringFlag{
 				Name:    "metadata",
 				Aliases: []string{"mdata"},
-				Usage:   "Comma-separated key:value pairs for gRPC metadata",
+				Usage:   "Metadata: key:value,key:value",
 			},
 			&cli.StringFlag{
 				Name:    "format",
@@ -64,13 +64,13 @@ func GRPCCommand(db storage.DB) *cli.Command {
 			&cli.BoolFlag{
 				Name:    "color",
 				Aliases: []string{"c"},
-				Usage:   "Enable syntax highlighting",
+				Usage:   "Syntax highlighting",
 			},
 			// TLS flags
 			&cli.BoolFlag{
 				Name:    "insecure",
 				Aliases: []string{"k"},
-				Usage:   "Skip TLS verification (use for testing only)",
+				Usage:   "Skip TLS verification (testing only)",
 			},
 			&cli.StringFlag{
 				Name:  "cacert",

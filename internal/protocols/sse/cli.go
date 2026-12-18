@@ -46,7 +46,7 @@ func SSECommand(db storage.DB) *cli.Command {
 			&cli.BoolFlag{
 				Name:    "color",
 				Aliases: []string{"c"},
-				Usage:   "Enable syntax highlighting for JSON output",
+				Usage:   "Syntax highlighting",
 			},
 			&cli.BoolFlag{
 				Name:    "timestamp",
@@ -56,7 +56,7 @@ func SSECommand(db storage.DB) *cli.Command {
 			&cli.BoolFlag{
 				Name:    "raw",
 				Aliases: []string{"r"},
-				Usage:   "Output raw data without formatting",
+				Usage:   "Raw data, no formatting",
 			},
 		},
 		Action: func(ctx context.Context, c *cli.Command) error {

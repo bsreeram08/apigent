@@ -25,7 +25,7 @@ func CollectionRunCommand(db storage.DB, envStorage env.Store, opts ...Option) *
 			&cli.StringFlag{
 				Name:    "env",
 				Aliases: []string{"e"},
-				Usage:   "Environment name to use",
+				Usage:   "Environment",
 			},
 			&cli.BoolFlag{
 				Name:    "bail",
@@ -38,16 +38,16 @@ func CollectionRunCommand(db storage.DB, envStorage env.Store, opts ...Option) *
 			},
 			&cli.BoolFlag{
 				Name:  "persist",
-				Usage: "Persist extracted/script variables back to the selected environment",
+				Usage: "Write extracted/script variables back to their origin",
 			},
 			&cli.BoolFlag{
 				Name:  "dry-run",
-				Usage: "Preview collection execution without sending requests",
+				Usage: "Preview; send nothing",
 			},
 			&cli.BoolFlag{
 				// No short alias: -v is already --var on this command.
 				Name:  "verbose",
-				Usage: "Print request and response headers and bodies for each request",
+				Usage: "Print each request and response",
 			},
 			&cli.IntFlag{
 				Name:    "iterations",
@@ -64,12 +64,12 @@ func CollectionRunCommand(db storage.DB, envStorage env.Store, opts ...Option) *
 			&cli.StringSliceFlag{
 				Name:    "var",
 				Aliases: []string{"v"},
-				Usage:   "Variable substitution (--var key=value)",
+				Usage:   "Variable (key=value)",
 			},
 			&cli.StringFlag{
 				Name:    "data",
 				Aliases: []string{"D"},
-				Usage:   "Data file (CSV or JSON) for data-driven iteration",
+				Usage:   "CSV or JSON data file: one run per row",
 			},
 			&cli.StringSliceFlag{
 				Name:    "reporter",
@@ -87,7 +87,7 @@ func CollectionRunCommand(db storage.DB, envStorage env.Store, opts ...Option) *
 			},
 			&cli.StringFlag{
 				Name:  "confirm-env",
-				Usage: "Protected environment's name: send writes without asking (not in agent mode)",
+				Usage: "Protected env's name: send writes without asking",
 			},
 			&cli.BoolFlag{
 				Name:    "json",
