@@ -149,3 +149,32 @@ func TestProjectEnvStorageClearActiveEnvClearsDBFallback(t *testing.T) {
 		t.Fatalf("expected active env to stay clear, active=%q err=%v", active, err)
 	}
 }
+
+func TestProtectedSurvivesFileAndDBStorage(t *testing.T) {
+	proj, err := project.Init(t.TempDir())
+	if err != nil {
+		t.Fatalf("Init failed: %v", err)
+	}
+	for name, store := range map[string]Store{
+		"file": NewEnvStorageWithPathAndProject(filepath.Join(t.TempDir(), "a.db"), proj),
+		"db":   NewEnvStorageWithPathAndProject(filepath.Join(t.TempDir(), "b.db"), nil),
+	} {
+		prod := NewEnvironment("prod", "")
+		prod.Protected = true
+		if err := store.SaveEnv(prod); err != nil {
+			t.Fatalf("%s: SaveEnv: %v", name, err)
+		}
+		loaded, err := store.GetEnvByName("prod")
+		if err != nil || loaded == nil || !loaded.Protected {
+			t.Fatalf("%s: protection lost: %+v, %v", name, loaded, err)
+		}
+	}
+}
+
+func TestWriteMethod(t *testing.T) {
+	for method, want := range map[string]bool{"": false, "get": false, "HEAD": false, "OPTIONS": false, "POST": true, "put": true, "PATCH": true, "DELETE": true} {
+		if got := WriteMethod(method); got != want {
+			t.Errorf("WriteMethod(%q) = %v, want %v", method, got, want)
+		}
+	}
+}

@@ -84,6 +84,10 @@ func CollectionRunCommand(db storage.DB, envStorage env.Store, opts ...Option) *
 				Name:  "ci",
 				Usage: "CI mode: treat skipped requests as failures (exit 1)",
 			},
+			&cli.StringFlag{
+				Name:  "confirm-env",
+				Usage: "Name of the protected environment, to send requests that change data (POST, PUT, PATCH, DELETE) to it without being asked; refused in agent mode",
+			},
 			&cli.BoolFlag{
 				Name:    "json",
 				Aliases: []string{"j"},
@@ -142,6 +146,18 @@ func CollectionRunCommand(db storage.DB, envStorage env.Store, opts ...Option) *
 			}
 
 			ciMode := c.Bool("ci")
+
+			if runner.protectGuard != nil && !config.DryRun && envName != "" {
+				if e, err := envStorage.GetEnvByName(envName); err == nil && e != nil {
+					requests, err := db.ListRequests(&storage.ListOptions{Collection: name})
+					if err != nil {
+						return fmt.Errorf("failed to list collection: %w", err)
+					}
+					if err := runner.protectGuard(c, e, requests); err != nil {
+						return err
+					}
+				}
+			}
 
 			results, runErr := runner.Run(ctx, config)
 			if runErr != nil {

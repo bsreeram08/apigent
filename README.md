@@ -296,6 +296,20 @@ A failed run has `error`, `failure_phase` and, for resolution problems, a `probl
 
 Work with names, not secrets: have a human create environments with `KEY=-`, then let the agent run `apigent run <name> --env <env>`. Never pass live tokens through `--var`.
 
+### Protected environments
+
+Protect production so an agent can read from it but not change it:
+
+```bash
+apigent env protect prod            # or: apigent env create prod --protected
+```
+
+- Agent mode (and so `apigent mcp`) may only send GET, HEAD and OPTIONS requests to `prod`. Anything else, `--persist`, `env set`/`unset`/`delete` and `exec` against it fail with exit code 2 and nothing is sent.
+- Outside agent mode, a request that changes data asks you to type the environment name first. In scripts and CI, pass `--confirm-env prod` instead (also on `collection run`).
+- `apigent env unprotect prod` works only for a person at a terminal, who types the name to confirm.
+
+This is a guardrail against mistakes, not a security boundary: an agent with a shell can still edit files directly.
+
 ## Commands
 
 | Command | What it does |

@@ -110,6 +110,7 @@ func RunCommand(db storage.DB, envStorage env.Store, runnerOpts ...runner.Option
 				Aliases: []string{"j"},
 				Usage:   "JSON object per execution (NDJSON for --chain/--data), nothing else on stdout",
 			},
+			confirmEnvFlagDef(),
 			&cli.BoolFlag{
 				// Used by `apigent mcp` to pass values the user typed in an
 				// elicitation without putting them on the command line.
@@ -254,6 +255,7 @@ func executeChain(ctx context.Context, db storage.DB, envStorage env.Store, name
 		return err
 	}
 	const maxChainIterations = 100
+	guard := newProtectGuard(c, runEnv)
 	// Each step's failure notice is printed after its response body.
 	var failed *types.ExecutionHistory
 	stdout := newLineTracker(os.Stdout)
@@ -273,6 +275,9 @@ func executeChain(ctx context.Context, db storage.DB, envStorage env.Store, name
 		visited[currentName] = true
 		if c.Bool("persist") && req.Collection == "" && persistEnvName == "" {
 			return finish(fmt.Errorf("--persist requires --env or an active environment"))
+		}
+		if err := guard.check(req); err != nil {
+			return finish(err)
 		}
 		if err := in.check(c, req); err != nil {
 			return finish(err)
@@ -390,6 +395,9 @@ func executeSingleRequest(ctx context.Context, db storage.DB, envStorage env.Sto
 	}
 	if c.Bool("persist") && req.Collection == "" && persistEnvName == "" {
 		return fmt.Errorf("--persist requires --env or an active environment")
+	}
+	if err := newProtectGuard(c, runEnv).check(req); err != nil {
+		return err
 	}
 
 	if timeoutStr := c.String("timeout"); timeoutStr != "" {
@@ -774,6 +782,9 @@ func executeDataDriven(ctx context.Context, db storage.DB, envStorage env.Store,
 	}
 	if c.Bool("persist") && req.Collection == "" && persistEnvName == "" {
 		return fmt.Errorf("--persist requires --env or an active environment")
+	}
+	if err := newProtectGuard(c, runEnv).check(req); err != nil {
+		return err
 	}
 	if timeoutStr := c.String("timeout"); timeoutStr != "" {
 		if _, err := time.ParseDuration(timeoutStr); err != nil {

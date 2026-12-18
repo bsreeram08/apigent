@@ -14,8 +14,12 @@ type Environment struct {
 	Variables  map[string]string `json:"variables"`
 	SecretKeys map[string]bool   `json:"secret_keys"`
 	ParentID   string            `json:"parent_id"`
-	CreatedAt  int64             `json:"created_at"`
-	UpdatedAt  int64             `json:"updated_at"`
+	// Protected environments refuse requests that change data (anything but
+	// GET, HEAD and OPTIONS) and changes to themselves in agent mode, and
+	// ask a person to confirm such requests otherwise.
+	Protected bool  `json:"protected,omitempty"`
+	CreatedAt int64 `json:"created_at"`
+	UpdatedAt int64 `json:"updated_at"`
 }
 
 func NewEnvironment(name string, parentID string) *Environment {
@@ -55,6 +59,16 @@ func (e *Environment) SetSecretVariable(key, value string) {
 
 func (e *Environment) IsSecret(key string) bool {
 	return e.SecretKeys[key]
+}
+
+// WriteMethod reports whether method may change data on the server: any
+// method but GET, HEAD and OPTIONS (an empty method is GET).
+func WriteMethod(method string) bool {
+	switch strings.ToUpper(strings.TrimSpace(method)) {
+	case "", "GET", "HEAD", "OPTIONS":
+		return false
+	}
+	return true
 }
 
 // aliasPattern matches a {{name}} reference inside an environment value.

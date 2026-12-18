@@ -137,6 +137,8 @@ type Runner struct {
 	auth       *auth.Registry
 	// jsonOutput, when set, decides whether collection run prints JSON.
 	jsonOutput func(*cli.Command) bool
+	// protectGuard checks a collection run against a protected environment.
+	protectGuard func(c *cli.Command, e *env.Environment, reqs []*types.SavedRequest) error
 }
 
 // Option configures a Runner.
@@ -147,6 +149,15 @@ type Option func(*Runner)
 func WithJSONOutput(on func(*cli.Command) bool) Option {
 	return func(r *Runner) {
 		r.jsonOutput = on
+	}
+}
+
+// WithProtectGuard makes collection run call guard with the run's
+// environment and the collection's requests before sending anything, and
+// stop with its error.
+func WithProtectGuard(guard func(c *cli.Command, e *env.Environment, reqs []*types.SavedRequest) error) Option {
+	return func(r *Runner) {
+		r.protectGuard = guard
 	}
 }
 

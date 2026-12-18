@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- Protected environments: `env protect <name>` (or `env create --protected`). Agent mode and `apigent mcp` may only send GET, HEAD and OPTIONS requests to a protected environment, and cannot `--persist` to it, change, delete or `exec` with it (exit 2, nothing sent). Outside agent mode, a request that changes data asks to type the environment name, or takes `--confirm-env <name>` (`run` and `collection run`). `env unprotect` needs a person at a terminal. `env list`/`env show` mark protected environments.
+
 ## [v0.9.6] - 2026-12-17
 
 ### Added

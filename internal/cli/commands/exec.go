@@ -66,6 +66,10 @@ func ExecCommand(db env.Store) *cli.Command {
 			if e == nil {
 				return fmt.Errorf("environment '%s' not found", envName)
 			}
+			// The command may send anything with the environment's values.
+			if err := refuseProtectedChange(c, e, "run commands with"); err != nil {
+				return err
+			}
 
 			vars := e.ResolvedVariables()
 			for _, v := range c.StringSlice("var") {
