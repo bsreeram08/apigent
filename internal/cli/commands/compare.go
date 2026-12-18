@@ -38,7 +38,7 @@ func CompareCommand(db storage.DB, envStorage env.Store, runnerOpts ...runner.Op
 			},
 			&cli.StringSliceFlag{
 				Name:  "ignore",
-				Usage: "Body path to skip: $.data.id, $.items[*].at",
+				Usage: "Body path to skip, e.g. $.items[*].at",
 			},
 			&cli.BoolFlag{
 				Name:  "fail",
