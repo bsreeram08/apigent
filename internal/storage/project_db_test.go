@@ -146,3 +146,31 @@ func TestProjectDBDeleteRemovesMigratedDBShadow(t *testing.T) {
 		t.Fatal("expected legacy DB shadow row to be removed")
 	}
 }
+
+func TestCollectionRedactRulesSurviveFileAndDBStorage(t *testing.T) {
+	base := NewLMDBWithPath(filepath.Join(t.TempDir(), "gurl.db"))
+	if err := base.Open(); err != nil {
+		t.Fatalf("failed to open db: %v", err)
+	}
+	defer base.Close()
+	proj, err := project.Init(t.TempDir())
+	if err != nil {
+		t.Fatalf("Init failed: %v", err)
+	}
+	rules := []string{"jsonpath:$.token", "header:Set-Cookie"}
+	type collectionStore interface {
+		SaveCollection(*types.Collection) error
+		GetCollectionByName(string) (*types.Collection, error)
+	}
+	for name, db := range map[string]collectionStore{"db": base, "file": NewFileStore(proj)} {
+		collection := types.NewCollection("pay-" + name)
+		collection.RedactResponse = rules
+		if err := db.SaveCollection(collection); err != nil {
+			t.Fatalf("%s: SaveCollection: %v", name, err)
+		}
+		loaded, err := db.GetCollectionByName("pay-" + name)
+		if err != nil || loaded == nil || len(loaded.RedactResponse) != 2 || loaded.RedactResponse[1] != "header:Set-Cookie" {
+			t.Fatalf("%s: rules lost: %+v, %v", name, loaded, err)
+		}
+	}
+}

@@ -558,6 +558,7 @@ func (r *Runner) PlanSavedRequest(ctx context.Context, req *types.SavedRequest, 
 // updated with extracted and script variables so later requests see them.
 func (r *Runner) runRequestLifecycle(ctx context.Context, req *types.SavedRequest, scopes resolve.Scopes, defaultPersistOrigin resolve.Origin, extractedVars map[string]string, dryRun bool, plannedVarSources map[string]string) *SingleRequestExecution {
 	start := time.Now()
+	req = WithCollectionRules(r.db, req)
 	scopes = resolve.WithAsk(scopes, req)
 	result := &RequestResult{
 		RequestName: req.Name,

@@ -892,7 +892,7 @@ func (s *shellSession) handleSend(rest string) error {
 	}
 
 	clientReq, scopes, err := s.resolveAttempt(req, overrides)
-	attempt := runner.Attempt{Saved: req, EnvName: s.activeEnvName, Request: &clientReq, Scopes: scopes}
+	attempt := runner.Attempt{Saved: runner.WithCollectionRules(s.db, req), EnvName: s.activeEnvName, Request: &clientReq, Scopes: scopes}
 	var problems resolve.Problems
 	if errors.As(err, &problems) {
 		attempt.Error = fmt.Sprintf("variable substitution failed: %v", err)

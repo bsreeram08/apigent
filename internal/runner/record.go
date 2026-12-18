@@ -3,6 +3,7 @@ package runner
 import (
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/bsreeram08/apigent/internal/client"
 	"github.com/bsreeram08/apigent/internal/redact"
 	"github.com/bsreeram08/apigent/internal/resolve"
+	"github.com/bsreeram08/apigent/internal/storage"
 	"github.com/bsreeram08/apigent/pkg/types"
 )
 
@@ -264,4 +266,25 @@ func StatusAsserted(results []assertions.Result) bool {
 		}
 	}
 	return false
+}
+
+// WithCollectionRules returns req with the response redact rules of its
+// collection added to its own, so the execution record and agent-mode
+// output mask them too; req itself when there are none.
+func WithCollectionRules(db storage.DB, req *types.SavedRequest) *types.SavedRequest {
+	if db == nil || req == nil || req.Collection == "" {
+		return req
+	}
+	collection, err := db.GetCollectionByName(req.Collection)
+	if err != nil || collection == nil || len(collection.RedactResponse) == 0 {
+		return req
+	}
+	merged := *req
+	merged.RedactResponse = append([]string(nil), req.RedactResponse...)
+	for _, rule := range collection.RedactResponse {
+		if !slices.Contains(merged.RedactResponse, rule) {
+			merged.RedactResponse = append(merged.RedactResponse, rule)
+		}
+	}
+	return &merged
 }
