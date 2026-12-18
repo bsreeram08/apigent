@@ -167,10 +167,53 @@ func TestCompareFailedRunSkipsBody(t *testing.T) {
 	}
 	stdout, _, err := runWithInput(t, CompareCommand(db, store), "", "compare", "info", "--env", "beta", "--env", "prod", "--json")
 	got := decodeOne(t, stdout)
-	if exitCode(err) != 1 || got["ok"] != false || got["same"] != false || got["body"] != nil {
-		t.Fatalf("a failed run: want exit 1, ok/same false and no body diff: %v\n%s", err, stdout)
+	if exitCode(err) != 1 || got["ok"] != false || got["same"] != nil || got["body"] != nil {
+		t.Fatalf("a failed run: want exit 1, ok false, same null and no body diff: %v\n%s", err, stdout)
 	}
 	if b := got["b"].(map[string]any); b["error"] == "" {
 		t.Fatalf("b should carry the error: %v", b)
+	}
+}
+
+// compareWithSaved runs compare on the fixture's "info" request after
+// change has edited it.
+func compareWithSaved(t *testing.T, change func(*types.SavedRequest), beta, prod string, args ...string) (map[string]any, error) {
+	t.Helper()
+	clearAgentEnv(t)
+	db, store := compareFixture(t, beta, prod, 200)
+	req, err := db.GetRequestByName("info")
+	if err != nil {
+		t.Fatal(err)
+	}
+	change(req)
+	if err := db.SaveRequest(req); err != nil {
+		t.Fatal(err)
+	}
+	stdout, _, err := runWithInput(t, CompareCommand(db, store), "", append([]string{"compare", "info", "--env", "beta", "--env", "prod", "--json"}, args...)...)
+	return decodeOne(t, stdout), err
+}
+
+func TestCompareSkippedRunIsNotCompared(t *testing.T) {
+	got, err := compareWithSaved(t, func(r *types.SavedRequest) { r.RunIf = "mode == 'live'" }, `{"v":1}`, `{"v":1}`, "--var", "mode=test")
+	a := got["a"].(map[string]any)
+	if exitCode(err) != 1 || got["ok"] != false || got["same"] != nil || a["skipped"] != true {
+		t.Fatalf("skipped runs: want exit 1, ok false, same null, a.skipped: %v %v", err, got)
+	}
+}
+
+func TestCompareAssertionFailureFailsTheRun(t *testing.T) {
+	got, err := compareWithSaved(t, func(r *types.SavedRequest) {
+		r.Assertions = []types.Assertion{{Field: "body.v", Op: "==", Value: "2"}}
+	}, `{"v":1}`, `{"v":1}`)
+	a := got["a"].(map[string]any)
+	if exitCode(err) != 1 || got["ok"] != false || got["same"] != nil || a["failure_phase"] == nil || a["error"] == "" {
+		t.Fatalf("failed assertions: want exit 1, ok false, same null and the reason: %v %v", err, got)
+	}
+}
+
+func TestCompareUnrecordedBodiesAreNotSame(t *testing.T) {
+	got, err := compareWithSaved(t, func(r *types.SavedRequest) { r.NoRecordBody = true }, `{"v":1}`, `{"v":2}`, "--fail")
+	if exitCode(err) != 1 || got["ok"] != true || got["same"] != nil || got["body_not_recorded"] != true {
+		t.Fatalf("unrecorded bodies: want same null and --fail exit 1: %v %v", err, got)
 	}
 }

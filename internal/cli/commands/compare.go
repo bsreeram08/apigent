@@ -23,8 +23,8 @@ func CompareCommand(db storage.DB, envStorage env.Store, runnerOpts ...runner.Op
 	return &cli.Command{
 		Name:  "compare",
 		Usage: "Run a request in two environments; print only the differences",
-		UsageText: "apigent compare <name> --env beta --env prod [--ignore '$.data.requestId' ...]\n" +
-			"   The first --env is a, the second b; a change says what b has instead of a.",
+		UsageText: "apigent compare <name> --env beta --env prod [--ignore '$.id' ...]\n" +
+			"   Changes say what b (the second --env) has instead of a.",
 		Flags: []cli.Flag{
 			&cli.StringSliceFlag{
 				Name:    "env",
@@ -98,20 +98,41 @@ func CompareCommand(db storage.DB, envStorage env.Store, runnerOpts ...runner.Op
 
 			var sides [2]compareSide
 			var secrets []string
-			var records [2]*types.ExecutionHistory
+			var bodies [2]string
+			notRecorded := false
 			for i, e := range envs {
 				scopes := in.scopes(db, e, req.Collection)
 				if err := in.fill(ctx, runner.NewRunner(db, envStorage), req, scopes); err != nil {
 					return err
 				}
 				execution := runner.NewRunner(db, envStorage, runnerOpts...).RunSavedRequestInScopes(ctx, req, scopes)
+				secrets = append(secrets, execution.Secrets()...)
+				side := compareSide{Environment: e.Name}
 				rec := execution.Record(e.Name)
+				if rec == nil {
+					// Skipped by run_if or a script: nothing sent or recorded.
+					side.Skipped = true
+					side.Error = "skipped: " + execution.Result.SkipReason
+					sides[i] = side
+					continue
+				}
 				if err := db.SaveHistory(rec); err != nil {
 					fmt.Fprintf(os.Stderr, "warning: failed to save execution record: %v\n", err)
 				}
-				records[i] = rec
-				secrets = append(secrets, execution.Secrets()...)
-				sides[i] = compareSide{Environment: e.Name, ID: rec.ID, ShortID: rec.ShortID(), OK: !rec.Failed(), Status: rec.StatusCode, Error: rec.Error}
+				side.ID, side.ShortID, side.Status, side.OK = rec.ID, rec.ShortID(), rec.StatusCode, !rec.Failed()
+				// A non-2xx status is a difference to report, not a failed
+				// run; anything else that failed (transport, script,
+				// assertion, extraction) is.
+				if rec.Failed() && rec.FailurePhase != runner.FailurePhaseStatus {
+					side.FailurePhase = rec.FailurePhase
+					side.Error = rec.Error
+					if side.Error == "" {
+						side.Error = recordFailureReason(rec)
+					}
+				}
+				bodies[i] = rec.Response
+				notRecorded = notRecorded || rec.BodyNotRecorded
+				sides[i] = side
 			}
 			// Each body is the recorded one (redact rules applied), with the
 			// secrets of both runs masked: a value of one environment may
@@ -119,26 +140,35 @@ func CompareCommand(db storage.DB, envStorage env.Store, runnerOpts ...runner.Op
 			for i := range sides {
 				sides[i].Error = redact.Replace(sides[i].Error, secrets)
 			}
-			bodyA := redact.Replace(records[0].Response, secrets)
-			bodyB := redact.Replace(records[1].Response, secrets)
 
 			out := compareOutput{Request: req.Name, A: sides[0], B: sides[1], StatusSame: sides[0].Status == sides[1].Status}
 			out.OK = sides[0].Error == "" && sides[1].Error == ""
 			switch {
 			case !out.OK:
-				// Without both responses a body diff only shows one side.
-			case records[0].BodyNotRecorded || records[1].BodyNotRecorded:
+				// Without both responses there is nothing to compare.
+			case notRecorded:
 				out.BodyNotRecorded = true
 			default:
-				out.Body = compareBodies(bodyA, bodyB, ignore)
+				out.Body = compareBodies(redact.Replace(bodies[0], secrets), redact.Replace(bodies[1], secrets), ignore)
 			}
-			out.Same = out.OK && out.StatusSame && (out.Body == nil || out.Body.Identical)
+			// Same is unknown (null) when a run failed, or when the bodies
+			// were not recorded and the statuses match.
+			switch {
+			case !out.OK:
+			case !out.StatusSame:
+				out.Same = boolPtr(false)
+			case out.Body != nil:
+				out.Same = boolPtr(out.Body.Identical)
+			}
 			out.Ignored = c.StringSlice("ignore")
 
 			var failure error
-			if !out.OK {
+			switch {
+			case !out.OK:
 				failure = fmt.Errorf("a run failed: %s", strings.TrimSpace(sides[0].Error+" "+sides[1].Error))
-			} else if !out.Same && c.Bool("fail") {
+			case c.Bool("fail") && out.Same == nil:
+				failure = fmt.Errorf("cannot tell whether the responses differ: bodies not recorded")
+			case c.Bool("fail") && !*out.Same:
 				failure = fmt.Errorf("responses differ")
 			}
 			if jsonOutput(c) {
@@ -157,8 +187,10 @@ type compareOutput struct {
 	Request string `json:"request"`
 	// OK is false when either run failed before a response (transport,
 	// script, resolution); a non-2xx status is a difference, not a failure.
-	OK         bool        `json:"ok"`
-	Same       bool        `json:"same"`
+	OK bool `json:"ok"`
+	// Same is null when it cannot be told: a run failed, or the bodies were
+	// not recorded and the statuses match.
+	Same       *bool       `json:"same"`
 	A          compareSide `json:"a"`
 	B          compareSide `json:"b"`
 	StatusSame bool        `json:"status_same"`
@@ -174,8 +206,29 @@ type compareSide struct {
 	ID          string `json:"id,omitempty"`
 	ShortID     string `json:"short_id,omitempty"`
 	OK          bool   `json:"ok"`
+	Skipped     bool   `json:"skipped,omitempty"`
 	Status      int    `json:"status,omitempty"`
-	Error       string `json:"error,omitempty"`
+	// Error says why the run failed (a non-2xx status alone is not a
+	// failure here); FailurePhase is its record's failure phase.
+	Error        string `json:"error,omitempty"`
+	FailurePhase string `json:"failure_phase,omitempty"`
+}
+
+func boolPtr(b bool) *bool { return &b }
+
+// recordFailureReason describes a failed record without an error message:
+// its failed assertions, else its failure phase.
+func recordFailureReason(rec *types.ExecutionHistory) string {
+	var failed []string
+	for _, a := range rec.Assertions {
+		if !a.Passed {
+			failed = append(failed, a.Name)
+		}
+	}
+	if len(failed) > 0 {
+		return "assertion failed: " + strings.Join(failed, "; ")
+	}
+	return rec.FailurePhase + " failed"
 }
 
 // compareBodies diffs b against a, leaving out JSON changes under an ignored
@@ -268,7 +321,7 @@ func printCompare(w io.Writer, out compareOutput) {
 	case !out.OK:
 		fmt.Fprintln(w, "  body:   not compared (a run failed)")
 	case out.BodyNotRecorded:
-		fmt.Fprintln(w, "  body:   not recorded (--no-record-body), not compared")
+		fmt.Fprintln(w, "  body:   not recorded (--no-record-body), not compared; same: unknown")
 	case out.Body == nil || out.Body.Identical:
 		fmt.Fprintln(w, "  body:   same")
 	case out.Body.Format == "json":
