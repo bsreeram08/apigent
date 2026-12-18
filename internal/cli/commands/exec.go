@@ -33,7 +33,7 @@ func ExecCommand(db env.Store) *cli.Command {
 			&cli.StringFlag{
 				Name:    "env",
 				Aliases: []string{"e"},
-				Usage:   "Environment to load (defaults to the active environment)",
+				Usage:   "Environment (default: the active one)",
 			},
 			&cli.StringSliceFlag{
 				Name:    "var",

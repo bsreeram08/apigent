@@ -400,7 +400,7 @@ Refs: API flow testing PRD
 - **SearchModal mutation bug** — Fixed `View()` method mutating live state (`sm.results` truncation moved to local `displayResults` variable)
 - **Test updates** — All tests updated for Bubbletea v2 API (`KeyMsg` → `KeyPressMsg`, view content accessed via `.Content` field)
 
-## [Unreleased] - Security Hardening
+## Security hardening (released in v0.1.19, 2026-04-11)
 
 Full codebase audit fixing 21 critical issues and 30+ robustness improvements across 35 files.
 
