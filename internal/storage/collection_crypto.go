@@ -299,6 +299,7 @@ func cloneCollectionForStorage(source *types.Collection) *types.Collection {
 	clone := *source
 	clone.Variables = cloneStringMap(source.Variables)
 	clone.SecretKeys = cloneBoolMap(source.SecretKeys)
+	clone.RedactResponse = append([]string(nil), source.RedactResponse...)
 	if source.Encryption != nil {
 		encryption := *source.Encryption
 		clone.Encryption = &encryption

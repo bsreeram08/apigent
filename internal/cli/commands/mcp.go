@@ -69,7 +69,7 @@ placeholders the environment and collection leave undefined.
 
 Example client config: {"command": "apigent", "args": ["mcp", "--env", "dev"]}`,
 		Flags: []cli.Flag{
-			&cli.StringFlag{Name: "env", Aliases: []string{"e"}, Usage: "Environment every call runs against (default: the active one)"},
+			&cli.StringFlag{Name: "env", Aliases: []string{"e"}, Usage: "Environment for every call (default: the active one)"},
 			&cli.StringFlag{Name: "collection", Aliases: []string{"c"}, Usage: "Expose only the requests in this collection"},
 		},
 		Action: func(ctx context.Context, c *cli.Command) error {

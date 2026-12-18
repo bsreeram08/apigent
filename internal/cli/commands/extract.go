@@ -7,12 +7,13 @@ import (
 	"os"
 	"strings"
 
+	"github.com/bsreeram08/apigent/internal/brand"
 	"github.com/bsreeram08/apigent/internal/extract"
 	"github.com/bsreeram08/apigent/pkg/types"
 	"github.com/urfave/cli/v3"
 )
 
-const extractRuleUsage = "Extraction rule VAR=METHOD:EXPR. METHOD: jsonpath ($.data.id, $.items[0].id), header (Location), regex (first capture group), jq (alias of jsonpath). Try rules offline with 'apigent extract'"
+var extractRuleUsage = "VAR=METHOD:EXPR, METHOD: jsonpath ($.items[0].id), header (Location), regex (first group), jq (= jsonpath). Test: " + brand.Name + " extract"
 
 // ExtractCommand tests extraction rules against a sample response without sending a request.
 func ExtractCommand() *cli.Command {
@@ -34,7 +35,7 @@ Examples:
 			&cli.StringSliceFlag{
 				Name:    "header",
 				Aliases: []string{"H"},
-				Usage:   "Response header 'Key: Value' for header rules (can repeat)",
+				Usage:   "Response header 'Key: Value' (repeatable)",
 			},
 		},
 		Action: func(ctx context.Context, c *cli.Command) error {

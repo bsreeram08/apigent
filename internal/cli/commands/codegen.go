@@ -30,7 +30,7 @@ func CodegenCommand(db storage.DB) *cli.Command {
 			},
 			&cli.BoolFlag{
 				Name:  "reveal",
-				Usage: "Include secret header and auth values instead of masking them (Authorization always becomes a placeholder)",
+				Usage: "Include secret header and auth values (Authorization stays a placeholder)",
 			},
 		},
 		Action: func(ctx context.Context, c *cli.Command) error {
