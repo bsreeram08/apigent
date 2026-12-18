@@ -3,6 +3,7 @@ package runner
 import (
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/bsreeram08/apigent/internal/client"
 	"github.com/bsreeram08/apigent/internal/redact"
 	"github.com/bsreeram08/apigent/internal/resolve"
+	"github.com/bsreeram08/apigent/internal/storage"
 	"github.com/bsreeram08/apigent/pkg/types"
 )
 
@@ -264,4 +266,32 @@ func StatusAsserted(results []assertions.Result) bool {
 		}
 	}
 	return false
+}
+
+// WithCollectionRules returns req with the response redact rules of its
+// collection added to its own, so the execution record and agent-mode
+// output mask them too; req itself when there are none. A collection with
+// locked secrets is read as stored (its rules are not encrypted); when that
+// fails too, the error says the request must not run.
+func WithCollectionRules(db storage.DB, req *types.SavedRequest) (*types.SavedRequest, error) {
+	if db == nil || req == nil || req.Collection == "" {
+		return req, nil
+	}
+	collection, err := db.GetCollectionByName(req.Collection)
+	if storage.IsCollectionLocked(err) {
+		if collection, err = db.GetRawCollectionByName(req.Collection); err != nil {
+			return req, fmt.Errorf("cannot read the redact rules of collection %q: %w", req.Collection, err)
+		}
+	}
+	if err != nil || collection == nil || len(collection.RedactResponse) == 0 {
+		return req, nil
+	}
+	merged := *req
+	merged.RedactResponse = append([]string(nil), req.RedactResponse...)
+	for _, rule := range collection.RedactResponse {
+		if !slices.Contains(merged.RedactResponse, rule) {
+			merged.RedactResponse = append(merged.RedactResponse, rule)
+		}
+	}
+	return &merged, nil
 }
