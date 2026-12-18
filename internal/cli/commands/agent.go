@@ -130,6 +130,10 @@ func markReported(err error) error {
 	return reportedError{err}
 }
 
+// Reported marks e for other packages, which cannot see the type: it was
+// already printed as JSON.
+func (e reportedError) Reported() bool { return true }
+
 func isReported(err error) bool {
 	var r reportedError
 	var x reportedExit

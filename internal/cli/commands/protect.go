@@ -101,13 +101,17 @@ func refuseProtectedChange(c *cli.Command, e *env.Environment, action string) er
 	return cli.Exit(fmt.Sprintf("environment %q is protected: agent mode cannot %s it; ask a person to do this", e.Name, action), 2)
 }
 
-// CollectionRunGuard is the protected-environment check of collection run:
-// the collection's requests are checked before anything is sent. In JSON
-// mode the refusal is printed as a JSON error.
-func CollectionRunGuard(c *cli.Command, e *env.Environment, reqs []*types.SavedRequest) error {
-	err := newProtectGuard(c, e).check(reqs...)
-	if err != nil && jsonOutput(c) {
-		return reportJSONError(os.Stdout, err)
+// CollectionRunGuard returns the protected-environment check of a
+// collection run against e, called with the collection's requests before
+// anything is sent and again after each reload. A confirmation holds for
+// the whole run. In JSON mode a refusal is printed as a JSON error.
+func CollectionRunGuard(c *cli.Command, e *env.Environment) func([]*types.SavedRequest) error {
+	guard := newProtectGuard(c, e)
+	return func(reqs []*types.SavedRequest) error {
+		err := guard.check(reqs...)
+		if err != nil && jsonOutput(c) {
+			return reportJSONError(os.Stdout, err)
+		}
+		return err
 	}
-	return err
 }

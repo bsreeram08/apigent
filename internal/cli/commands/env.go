@@ -49,6 +49,11 @@ func EnvCommand(db env.Store) *cli.Command {
 						return fmt.Errorf("environment name argument is required")
 					}
 					name := args.Get(0)
+					// The database store would replace an environment of the
+					// same name, protection and all.
+					if existing, err := db.GetEnvByName(name); err == nil && existing != nil && existing.Protected {
+						return cli.Exit(fmt.Sprintf("environment %q exists and is protected; a person can unprotect it first", name), 2)
+					}
 
 					newEnv := env.NewEnvironment(name, "")
 					newEnv.Protected = c.Bool("protected")
@@ -409,7 +414,8 @@ func EnvCommand(db env.Store) *cli.Command {
 				Name:      "protect",
 				Usage:     "Agent mode may only read it (GET, HEAD, OPTIONS), not change it; people confirm writes",
 				UsageText: "apigent env protect <env>",
-				Action: func(ctx context.Context, c *cli.Command) error {
+				Flags:     []cli.Flag{&cli.BoolFlag{Name: "json", Aliases: []string{"j"}, Usage: "JSON output"}},
+				Action: jsonAction(func(ctx context.Context, c *cli.Command) error {
 					e, err := envArg(db, c)
 					if err != nil {
 						return err
@@ -420,22 +426,21 @@ func EnvCommand(db env.Store) *cli.Command {
 							return fmt.Errorf("failed to update environment: %w", err)
 						}
 					}
-					fmt.Printf("✓ Environment '%s' is protected\n", e.Name)
-					return nil
-				},
+					return printProtection(c, e, "✓ Environment '%s' is protected\n")
+				}),
 			},
 			{
 				Name:      "unprotect",
 				Usage:     "Remove protection; a person at a terminal confirms",
 				UsageText: "apigent env unprotect <env>",
-				Action: func(ctx context.Context, c *cli.Command) error {
+				Flags:     []cli.Flag{&cli.BoolFlag{Name: "json", Aliases: []string{"j"}, Usage: "JSON output"}},
+				Action: jsonAction(func(ctx context.Context, c *cli.Command) error {
 					e, err := envArg(db, c)
 					if err != nil {
 						return err
 					}
 					if !e.Protected {
-						fmt.Printf("Environment '%s' is not protected\n", e.Name)
-						return nil
+						return printProtection(c, e, "Environment '%s' is not protected\n")
 					}
 					if err := refuseProtectedChange(c, e, "unprotect"); err != nil {
 						return err
@@ -452,9 +457,8 @@ func EnvCommand(db env.Store) *cli.Command {
 					if err := db.SaveEnv(e); err != nil {
 						return fmt.Errorf("failed to update environment: %w", err)
 					}
-					fmt.Printf("✓ Environment '%s' is no longer protected\n", e.Name)
-					return nil
-				},
+					return printProtection(c, e, "✓ Environment '%s' is no longer protected\n")
+				}),
 			},
 			{
 				Name:    "import",
@@ -510,6 +514,16 @@ func EnvCommand(db env.Store) *cli.Command {
 			},
 		},
 	}
+}
+
+// printProtection prints whether e is protected: {"ok","environment",
+// "protected"} in JSON mode, otherwise text (a format with the name).
+func printProtection(c *cli.Command, e *env.Environment, text string) error {
+	if jsonOutput(c) {
+		return writeJSONLine(os.Stdout, map[string]any{"ok": true, "environment": e.Name, "protected": e.Protected})
+	}
+	fmt.Printf(text, e.Name)
+	return nil
 }
 
 // envArg returns the environment named by the first argument of c.

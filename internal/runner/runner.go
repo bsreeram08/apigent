@@ -38,6 +38,11 @@ type RunConfig struct {
 	Verbose bool
 	// VerboseOut receives the verbose output. Defaults to os.Stdout.
 	VerboseOut io.Writer
+	// CheckRequests, when set, is called with the collection's requests
+	// each time they are reloaded during the run; an error stops the run
+	// before any reloaded request is sent. (The caller checks the first
+	// list itself, before calling Run.)
+	CheckRequests func([]*types.SavedRequest) error
 }
 
 var collectionRunWatchOptions = storage.CollectionWatchOptions{}
@@ -138,7 +143,7 @@ type Runner struct {
 	// jsonOutput, when set, decides whether collection run prints JSON.
 	jsonOutput func(*cli.Command) bool
 	// protectGuard checks a collection run against a protected environment.
-	protectGuard func(c *cli.Command, e *env.Environment, reqs []*types.SavedRequest) error
+	protectGuard func(c *cli.Command, e *env.Environment) func([]*types.SavedRequest) error
 }
 
 // Option configures a Runner.
@@ -152,10 +157,10 @@ func WithJSONOutput(on func(*cli.Command) bool) Option {
 	}
 }
 
-// WithProtectGuard makes collection run call guard with the run's
-// environment and the collection's requests before sending anything, and
-// stop with its error.
-func WithProtectGuard(guard func(c *cli.Command, e *env.Environment, reqs []*types.SavedRequest) error) Option {
+// WithProtectGuard makes collection run check the collection's requests
+// with guard(c, e) for the run's environment e: before anything is sent and
+// after every reload. A refusal stops the run.
+func WithProtectGuard(guard func(c *cli.Command, e *env.Environment) func([]*types.SavedRequest) error) Option {
 	return func(r *Runner) {
 		r.protectGuard = guard
 	}
@@ -202,6 +207,11 @@ func (r *Runner) Run(ctx context.Context, config RunConfig) ([]RunResult, error)
 		next, err := r.loadCollectionRunState(config, runEnv)
 		if err != nil {
 			return err
+		}
+		if config.CheckRequests != nil && !config.DryRun {
+			if err := config.CheckRequests(next.requests); err != nil {
+				return err
+			}
 		}
 		*state = *next
 		return nil

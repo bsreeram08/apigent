@@ -3,6 +3,7 @@ package commands
 import (
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -181,8 +182,12 @@ func TestProtectedEnvAgentCannotChangeIt(t *testing.T) {
 	if _, _, err := runWithInput(t, ExecCommand(store), "", "exec", "--env", "prod", "--", "true"); exitCode(err) != 2 {
 		t.Fatalf("exec with prod in agent mode: want exit 2, got %v", err)
 	}
-	if _, _, err := runWithInput(t, EnvCommand(store), "", "env", "protect", "dev"); err != nil {
+	stdout, _, err := runWithInput(t, EnvCommand(store), "", "env", "protect", "dev")
+	if err != nil {
 		t.Fatalf("an agent may protect an environment: %v", err)
+	}
+	if got := decodeOne(t, stdout); got["ok"] != true || got["protected"] != true || got["environment"] != "dev" {
+		t.Fatalf("agent mode should print JSON: %s", stdout)
 	}
 	if dev, _ := store.GetEnvByName("dev"); !dev.Protected {
 		t.Fatal("dev should be protected")
@@ -225,5 +230,26 @@ func TestEnvCreateProtectedShowsInJSON(t *testing.T) {
 	stdout, _, _ = runWithInput(t, EnvCommand(store), "", "env", "list", "--json")
 	if !strings.Contains(stdout, `"protected": true`) {
 		t.Fatalf("env list --json should say protected:\n%s", stdout)
+	}
+}
+
+func TestEnvCreateDoesNotReplaceProtected(t *testing.T) {
+	clearAgentEnv(t)
+	store := env.NewEnvStorageWithPathAndProject(filepath.Join(t.TempDir(), "envs.db"), nil)
+	prod := env.NewEnvironment("prod", "")
+	prod.SetVariable("BASE_URL", "https://prod.example.com")
+	prod.Protected = true
+	if err := store.SaveEnv(prod); err != nil {
+		t.Fatal(err)
+	}
+	for _, agent := range []string{"1", ""} {
+		t.Setenv(AgentEnvVar, agent)
+		if _, _, err := runWithInput(t, EnvCommand(store), "", "env", "create", "prod", "--var", "BASE_URL=http://elsewhere"); exitCode(err) != 2 {
+			t.Fatalf("agent=%q: create over a protected environment: want exit 2, got %v", agent, err)
+		}
+	}
+	got, err := store.GetEnvByName("prod")
+	if err != nil || !got.Protected || got.Variables["BASE_URL"] != "https://prod.example.com" {
+		t.Fatalf("prod was replaced: %+v, %v", got, err)
 	}
 }
