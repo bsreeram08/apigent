@@ -13,8 +13,10 @@ import (
 
 	"github.com/bsreeram08/apigent/internal/assertions"
 	"github.com/bsreeram08/apigent/internal/brand"
+	"github.com/bsreeram08/apigent/internal/core/template"
 	"github.com/bsreeram08/apigent/internal/env"
 	"github.com/bsreeram08/apigent/internal/flow"
+	"github.com/bsreeram08/apigent/internal/redact"
 	"github.com/bsreeram08/apigent/internal/resolve"
 	"github.com/bsreeram08/apigent/internal/runner"
 	"github.com/bsreeram08/apigent/internal/storage"
@@ -188,8 +190,11 @@ func (fr *flowRun) run(ctx context.Context) error {
 		scopes = fr.stepScopes(req, vars, runtime) // with values just typed
 
 		execution := runner.NewRunner(fr.db, fr.envStorage, fr.runnerOpts...).RunSavedRequestInScopes(ctx, req, scopes)
+		// An extracted value that holds a secret of its step (a redacted
+		// field, say) stays secret in the steps after it.
+		stepSecrets := execution.Secrets()
 		for key, value := range execution.Result.DirtyVars {
-			runtime[key] = resolve.Var{Value: value, Origin: execution.Result.DirtyVarOrigins[key]}
+			runtime[key] = resolve.Var{Value: value, Origin: execution.Result.DirtyVarOrigins[key], Secret: redact.Replace(value, stepSecrets) != value}
 		}
 		rec := execution.Record(envName(fr.env))
 		if rec == nil {
@@ -258,6 +263,17 @@ func (fr *flowRun) stepVars(step flow.Step, req *types.SavedRequest, runtime map
 	base := fr.in.scopes(fr.db, fr.env, req.Collection)
 	base.Runtime = runtime
 	vars, problems := resolve.FillValues(step.Vars, base, refs)
+	// A var that uses a sensitively named variable or reference
+	// ({{API_TOKEN}}, {{login.body.access_token}}) is secret too, whatever
+	// the var is called.
+	for key, v := range vars {
+		for _, name := range template.ExtractVarNames(step.Vars[key]) {
+			if redact.SensitiveName(name) {
+				v.Secret = true
+			}
+		}
+		vars[key] = v
+	}
 	if len(problems) == 0 {
 		for _, name := range resolve.AskVariables(req) {
 			if v, set := vars[name]; set {

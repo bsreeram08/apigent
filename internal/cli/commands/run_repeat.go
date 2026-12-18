@@ -14,6 +14,7 @@ import (
 	"github.com/bsreeram08/apigent/internal/assertions"
 	"github.com/bsreeram08/apigent/internal/brand"
 	"github.com/bsreeram08/apigent/internal/env"
+	"github.com/bsreeram08/apigent/internal/redact"
 	"github.com/bsreeram08/apigent/internal/runner"
 	"github.com/bsreeram08/apigent/internal/storage"
 	"github.com/bsreeram08/apigent/pkg/types"
@@ -225,9 +226,15 @@ func executeRepeat(ctx context.Context, db storage.DB, envStorage env.Store, nam
 }
 
 // applyCLIAssertions evaluates --assert assertions against the response of
-// execution and adds their results to rec, as for a single run.
+// execution and adds their results to rec, as for a single run. rec is
+// already masked, so the messages added, which quote response values, are
+// masked here with the secrets of execution; so are the results returned.
 func applyCLIAssertions(rec *types.ExecutionHistory, execution *runner.SingleRequestExecution, asserts []assertions.Assertion) []assertions.Result {
 	results := assertions.NewEvaluator().Evaluate(execution.Response, asserts, assertionVarsFromResult(execution.Result))
+	secrets := execution.Secrets()
+	for i := range results {
+		results[i].Message = redact.Replace(results[i].Message, secrets)
+	}
 	rec.Assertions = append(rec.Assertions, runner.AssertionRecords(results)...)
 	// A status asserted on the command line is expected, as when saved.
 	if runner.StatusAsserted(results) {

@@ -62,6 +62,8 @@ func newFlowFixture(t *testing.T) *flowFixture {
 			w.Header().Set("Location", "/orders/o-77")
 			w.WriteHeader(http.StatusCreated)
 			_, _ = w.Write([]byte(`{"data":{"id":"o-77"}}`))
+		case r.URL.Path == "/echo":
+			_, _ = w.Write(body)
 		case strings.HasPrefix(r.URL.Path, "/orders/"):
 			_, _ = w.Write([]byte(`{"id":"` + strings.TrimPrefix(r.URL.Path, "/orders/") + `","state":"paid"}`))
 		default:
@@ -253,5 +255,79 @@ func TestFlowAgentCannotSetAskVariable(t *testing.T) {
 	f := "name: x\nsteps:\n  - id: c\n    request: confirm\n    vars: {otp: '123456'}\n"
 	if _, _, err := fx.run(t, writeFlow(t, f), "--env", "beta"); exitCode(err) != 2 || len(fx.requests()) != 0 {
 		t.Fatalf("want exit 2, got %v", err)
+	}
+}
+
+// recordsOf returns the execution records of the saved request name, as
+// JSON.
+func (fx *flowFixture) recordsOf(t *testing.T, name string) string {
+	t.Helper()
+	req, err := fx.db.GetRequestByName(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	history, err := fx.db.GetHistory(req.ID, 0)
+	if err != nil || len(history) == 0 {
+		t.Fatalf("no records of %s: %v", name, err)
+	}
+	raw, _ := json.Marshal(history)
+	return string(raw)
+}
+
+func TestFlowKeepsSecretsSecretAcrossSteps(t *testing.T) {
+	clearAgentEnv(t)
+	t.Setenv(AgentEnvVar, "1")
+	fx := newFlowFixture(t)
+	login, _ := fx.db.GetRequestByName("login")
+	login.Extracts = append(login.Extracts, types.Extract{Name: "session", Source: "jsonpath:$.access_token"})
+	if err := fx.db.SaveRequest(login); err != nil {
+		t.Fatal(err)
+	}
+	beta, _ := fx.store.GetEnvByName("beta")
+	beta.SetVariable("API_TOKEN", "sk-test-flow-env-55") // sensitive by name, not marked secret
+	if err := fx.store.SaveEnv(beta); err != nil {
+		t.Fatal(err)
+	}
+	saveTestRequest(t, fx.db, &types.SavedRequest{Name: "use-session", Method: "POST", URL: "{{BASE}}/orders", Body: `{"ref":"{{session}}"}`})
+	saveTestRequest(t, fx.db, &types.SavedRequest{Name: "echo-key", Method: "POST", URL: "{{BASE}}/echo", Body: `{"k":"{{carry}}"}`})
+	f := `
+name: secrets
+steps:
+  - id: login
+    request: login
+    assert: ["body.access_token contains tok-"]
+  - id: order
+    request: use-session
+  - id: echo
+    request: echo-key
+    vars: {carry: "{{API_TOKEN}}"}
+`
+	got, stdout, err := fx.run(t, writeFlow(t, f), "--env", "beta")
+	if err != nil || got["ok"] != true {
+		t.Fatalf("flow: %v\n%s", err, stdout)
+	}
+	if seen := fx.requests(); !strings.Contains(seen[1], flowToken) || !strings.Contains(seen[2], "sk-test-flow-env-55") {
+		t.Fatalf("the values must reach the server: %v", seen)
+	}
+	for name, secret := range map[string]string{"login": flowToken, "use-session": flowToken, "echo-key": "sk-test-flow-env-55"} {
+		if records := fx.recordsOf(t, name); strings.Contains(records, secret) {
+			t.Errorf("%s's record holds a secret: %s", name, records)
+		}
+	}
+	if strings.Contains(stdout, "sk-test-flow-env-55") {
+		t.Fatalf("agent output holds the env token: %s", stdout)
+	}
+}
+
+func TestRunAssertionMessagesAreMasked(t *testing.T) {
+	clearAgentEnv(t)
+	fx := newFlowFixture(t)
+	if _, stderr, err := runGurl(t, fx.db, fx.store, "login", "--env", "beta", "--assert", "body.access_token contains tok-"); err != nil {
+		t.Fatalf("run: %v\n%s", err, stderr)
+	} else if strings.Contains(stderr, flowToken) {
+		t.Fatalf("assertion message on stderr holds the redacted value: %s", stderr)
+	}
+	if records := fx.recordsOf(t, "login"); strings.Contains(records, flowToken) || !strings.Contains(records, "access_token") {
+		t.Fatalf("login's record: %s", records)
 	}
 }
