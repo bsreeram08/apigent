@@ -79,6 +79,8 @@ type repeatOutput struct {
 	Concurrency int    `json:"concurrency"`
 	Succeeded   int    `json:"succeeded"`
 	Failed      int    `json:"failed"`
+	// Skipped counts runs run_if or a script skipped; they are not failures.
+	Skipped int `json:"skipped,omitempty"`
 	// Statuses counts runs by HTTP status; "error" counts runs without a
 	// response.
 	Statuses   map[string]int  `json:"statuses"`
@@ -175,6 +177,11 @@ func executeRepeat(ctx context.Context, db storage.DB, envStorage env.Store, nam
 	var durations []int64
 	for f := range results {
 		rec := f.execution.Record(envName(runEnv))
+		if rec == nil {
+			// Skipped by run_if or a script: nothing was sent or recorded.
+			out.Skipped++
+			continue
+		}
 		if f.execution.Response != nil && len(asserts) > 0 {
 			applyCLIAssertions(rec, f.execution, asserts)
 		}
@@ -198,7 +205,7 @@ func executeRepeat(ctx context.Context, db storage.DB, envStorage env.Store, nam
 	}
 	out.TotalMs = time.Since(start).Milliseconds()
 	out.DurationMs = summarizeLatency(durations)
-	if done := out.Succeeded + out.Failed; done < n {
+	if done := out.Succeeded + out.Failed + out.Skipped; done < n {
 		out.Failed += n - done // not sent: interrupted
 	}
 	out.OK = out.Failed == 0
@@ -257,7 +264,11 @@ func summarizeLatency(durations []int64) *latencySummary {
 }
 
 func printRepeatSummary(w io.Writer, out repeatOutput) {
-	fmt.Fprintf(w, "%s: %d runs, %d at a time, %d ok, %d failed in %s\n", out.Request, out.Repeat, out.Concurrency, out.Succeeded, out.Failed, time.Duration(out.TotalMs)*time.Millisecond)
+	skipped := ""
+	if out.Skipped > 0 {
+		skipped = fmt.Sprintf(", %d skipped", out.Skipped)
+	}
+	fmt.Fprintf(w, "%s: %d runs, %d at a time, %d ok, %d failed%s in %s\n", out.Request, out.Repeat, out.Concurrency, out.Succeeded, out.Failed, skipped, time.Duration(out.TotalMs)*time.Millisecond)
 	statuses := make([]string, 0, len(out.Statuses))
 	for status := range out.Statuses {
 		statuses = append(statuses, status)

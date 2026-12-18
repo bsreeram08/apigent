@@ -139,3 +139,18 @@ func TestRunRepeatRespectsProtectedEnv(t *testing.T) {
 		t.Fatalf("want refusal before sending, got %v with %d requests", err, hits.Load())
 	}
 }
+
+func TestRunRepeatCountsSkippedRuns(t *testing.T) {
+	clearAgentEnv(t)
+	url, hits, _ := repeatServer(t, 0)
+	db := memstore.New()
+	saveTestRequest(t, db, &types.SavedRequest{Name: "never", Method: "GET", URL: url, RunIf: "mode == 'live'"})
+	stdout, stderr, err := runGurl(t, db, env.NewMemoryStore(), "never", "--repeat", "3", "--json", "--var", "mode=test")
+	if err != nil {
+		t.Fatalf("skipped runs are not failures: %v\n%s", err, stderr)
+	}
+	got := decodeOne(t, stdout)
+	if got["ok"] != true || got["skipped"] != 3.0 || got["failed"] != 0.0 || hits.Load() != 0 {
+		t.Fatalf("summary = %s (%d sent)", stdout, hits.Load())
+	}
+}
