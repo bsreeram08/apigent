@@ -4,6 +4,7 @@
 
 ### Added
 
+- `run --repeat N --concurrency C` sends a request N times (at most 10000), C at a time (at most 50), and prints one summary: succeeded and failed runs, counts by status, latency (min, avg, p50, p95, max) and the first failed runs with record ids. Exit code 1 when any run failed. `--assert` applies to each run. Every run is recorded.
 - Protected environments: `env protect <name>` (or `env create --protected`). Agent mode and `apigent mcp` may only send GET, HEAD and OPTIONS requests to a protected environment, and cannot `--persist` to it, change, delete or `exec` with it (exit 2, nothing sent). Outside agent mode, a request that changes data asks to type the environment name, or takes `--confirm-env <name>` (`run` and `collection run`). `env unprotect` needs a person at a terminal. `env list`/`env show` mark protected environments.
 
 ## [v0.9.6] - 2026-12-17

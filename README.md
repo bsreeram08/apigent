@@ -292,6 +292,13 @@ A failed run has `error`, `failure_phase` and, for resolution problems, a `probl
 | 1 | Error: not found, resolution problems, transport, script, extraction or assertion failure, non-2xx with `--fail`. |
 | 2 | Usage: missing argument with `--no-input`, conflicting flags, `--reveal` in agent mode. |
 
+`run --repeat N --concurrency C` sends a request N times, C at a time, and prints one summary instead of N bodies: runs that succeeded and failed, counts by status, latency (min, avg, p50, p95, max) and the first failed runs with their record ids. It exits 1 when any run failed; `--assert` applies to each run, so `--assert status=429` checks that a rate limit kicks in.
+
+```bash
+apigent run get-user --env staging --repeat 200 --concurrency 10 --json
+# {"request":"get-user","ok":true,"repeat":200,"concurrency":10,"succeeded":200,"failed":0,"statuses":{"200":200},"duration_ms":{"min":12,"avg":31,"p50":28,"p95":64,"max":120},...}
+```
+
 `collection run` uses its own codes: 0 all passed, 1 a request failed (or was skipped, with `--ci`), 2 runtime error, 3 empty or missing collection. `exec` exits with the command's code.
 
 Work with names, not secrets: have a human create environments with `KEY=-`, then let the agent run `apigent run <name> --env <env>`. Never pass live tokens through `--var`.

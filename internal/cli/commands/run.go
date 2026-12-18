@@ -111,6 +111,8 @@ func RunCommand(db storage.DB, envStorage env.Store, runnerOpts ...runner.Option
 				Usage:   "JSON object per execution (NDJSON for --chain/--data), nothing else on stdout",
 			},
 			confirmEnvFlagDef(),
+			repeatFlagDefs()[0],
+			repeatFlagDefs()[1],
 			&cli.BoolFlag{
 				// Used by `apigent mcp` to pass values the user typed in an
 				// elicitation without putting them on the command line.
@@ -147,6 +149,10 @@ func RunCommand(db storage.DB, envStorage env.Store, runnerOpts ...runner.Option
 			}
 			if c.Bool("persist") && c.Bool("dry-run") {
 				return cli.Exit("--persist and --dry-run cannot be used together", 2)
+			}
+			repeat, concurrency, err := repeatOptionsOf(c)
+			if err != nil {
+				return err
 			}
 
 			enableChain := c.Bool("chain")
@@ -190,6 +196,10 @@ func RunCommand(db storage.DB, envStorage env.Store, runnerOpts ...runner.Option
 					return executeDryRunJSON(ctx, db, envStorage, name, runEnv, in, os.Stdout)
 				}
 				return executeDryRun(ctx, db, envStorage, name, runEnv, in, os.Stdout)
+			}
+
+			if repeat > 0 {
+				return executeRepeat(ctx, db, envStorage, name, runEnv, in, c, repeat, concurrency, runnerOpts)
 			}
 
 			if dataFile != "" {
@@ -480,8 +490,7 @@ func executeSingleRequest(ctx context.Context, db storage.DB, envStorage env.Sto
 			failed = keepRecord(db, rec)
 			return fmt.Errorf("failed to parse assertions: %w", err)
 		}
-		evaluator := assertions.NewEvaluator()
-		results := evaluator.Evaluate(&resp, asserts, assertionVarsFromResult(execution.Result))
+		results := applyCLIAssertions(rec, execution, asserts)
 		summary := assertions.Summarize(results)
 
 		if !jsonOut {
@@ -490,20 +499,8 @@ func executeSingleRequest(ctx context.Context, db storage.DB, envStorage env.Sto
 				fmt.Fprintf(os.Stderr, "%s\n", r.Message)
 			}
 		}
-
-		rec.Assertions = append(rec.Assertions, runner.AssertionRecords(results)...)
-		// A status asserted on the command line is expected, as when saved.
-		if runner.StatusAsserted(results) {
-			rec.StatusAsserted = true
-			if rec.FailurePhase == runner.FailurePhaseStatus {
-				rec.FailurePhase = ""
-			}
-		}
 		if summary.Failed > 0 {
 			assertionErr = mergeAssertionErrors(assertionErr, fmt.Errorf("assertion failed: %s", cliAssertionFailureMessage(results)))
-			if rec.FailurePhase == "" {
-				rec.FailurePhase = runner.FailurePhaseAssertion
-			}
 		}
 	}
 
