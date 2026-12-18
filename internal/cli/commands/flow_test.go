@@ -64,6 +64,10 @@ func newFlowFixture(t *testing.T) *flowFixture {
 			_, _ = w.Write([]byte(`{"data":{"id":"o-77"}}`))
 		case r.URL.Path == "/echo":
 			_, _ = w.Write(body)
+		case r.URL.Path == "/rotate": // a new session, and the old one echoed back
+			var in struct{ S string }
+			_ = json.Unmarshal(body, &in)
+			_, _ = w.Write([]byte(`{"s":"tok-test-rotated-0001","old":"` + in.S + `"}`))
 		case strings.HasPrefix(r.URL.Path, "/orders/"):
 			_, _ = w.Write([]byte(`{"id":"` + strings.TrimPrefix(r.URL.Path, "/orders/") + `","state":"paid"}`))
 		default:
@@ -290,6 +294,8 @@ func TestFlowKeepsSecretsSecretAcrossSteps(t *testing.T) {
 	}
 	saveTestRequest(t, fx.db, &types.SavedRequest{Name: "use-session", Method: "POST", URL: "{{BASE}}/orders", Body: `{"ref":"{{session}}"}`})
 	saveTestRequest(t, fx.db, &types.SavedRequest{Name: "echo-key", Method: "POST", URL: "{{BASE}}/echo", Body: `{"k":"{{carry}}"}`})
+	saveTestRequest(t, fx.db, &types.SavedRequest{Name: "rotate", Method: "POST", URL: "{{BASE}}/rotate", Body: `{"s":"{{session}}"}`,
+		Extracts: []types.Extract{{Name: "session", Source: "jsonpath:$.s"}, {Name: "old", Source: "jsonpath:$.old"}}})
 	saveTestRequest(t, fx.db, &types.SavedRequest{Name: "echo-session", Method: "POST", URL: "{{BASE}}/echo", Body: `{"s":"{{session}}"}`,
 		Extracts: []types.Extract{{Name: "session", Source: "jsonpath:$.s"}}}) // the echo overwrites session
 	f := `
@@ -307,6 +313,8 @@ steps:
     request: echo-session
   - id: echo3
     request: echo-session
+  - id: rotate
+    request: rotate
 `
 	got, stdout, err := fx.run(t, writeFlow(t, f), "--env", "beta")
 	if err != nil || got["ok"] != true {
@@ -316,7 +324,7 @@ steps:
 		t.Fatalf("the values must reach the server: %v", seen)
 	}
 	// echo-session's response echoes the extracted token back.
-	for name, secret := range map[string]string{"login": flowToken, "use-session": flowToken, "echo-key": "sk-test-flow-env-55", "echo-session": flowToken} {
+	for name, secret := range map[string]string{"login": flowToken, "use-session": flowToken, "echo-key": "sk-test-flow-env-55", "echo-session": flowToken, "rotate": flowToken} {
 		if records := fx.recordsOf(t, name); strings.Contains(records, secret) {
 			t.Errorf("%s's record holds a secret: %s", name, records)
 		}

@@ -152,8 +152,9 @@ func (a Attempt) responseValues() []string {
 
 // Secrets returns the secret values of e: the values its execution record
 // masks (see Attempt.Record), including the response values its redact
-// rules select, for masking other output of the same execution, such as the
-// response body in agent mode.
+// rules select and its per-run values before and after the attempt, for
+// masking other output of the same execution, such as the response body in
+// agent mode.
 func (e *SingleRequestExecution) Secrets() []string {
 	if e == nil || e.saved == nil {
 		return nil
@@ -162,8 +163,10 @@ func (e *SingleRequestExecution) Secrets() []string {
 	if e.Result != nil {
 		updates = e.Result.DirtyVars
 	}
-	a := Attempt{Saved: e.saved, Scopes: e.scopes, Updates: updates, Response: e.Response}
-	return append(a.secrets(), a.responseValues()...)
+	// Vars: the per-run values as sent, too, not only as they stand after
+	// an extraction replaced one.
+	a := Attempt{Saved: e.saved, Scopes: e.scopes, Updates: updates, Response: e.Response, Vars: e.vars}
+	return append(append(a.secrets(), a.responseValues()...), a.perRunValues()...)
 }
 
 // AssertionRecords converts assertion results for an execution record.
