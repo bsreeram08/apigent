@@ -12,10 +12,10 @@ import (
 
 // Package-level compiled regexes for performance
 var (
-	xmlTagRegex     = regexp.MustCompile(`(<[^>]+>)`)
-	xmlAttrRegex    = regexp.MustCompile(`([a-zA-Z:-]+)="([^"]*)"`)
-	htmlTagRegex    = regexp.MustCompile(`(<[^>]+>)`)
-	htmlAttrRegex   = regexp.MustCompile(`([a-zA-Z-]+)=`)
+	xmlTagRegex   = regexp.MustCompile(`(<[^>]+>)`)
+	xmlAttrRegex  = regexp.MustCompile(`([a-zA-Z:-]+)="([^"]*)"`)
+	htmlTagRegex  = regexp.MustCompile(`(<[^>]+>)`)
+	htmlAttrRegex = regexp.MustCompile(`([a-zA-Z-]+)=`)
 )
 
 // FormatOptions controls formatting behavior

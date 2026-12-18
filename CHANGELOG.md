@@ -4,6 +4,7 @@
 
 ### Added
 
+- `run --pick` returns only part of a response: a JSON path (`$.data.id`) or `header:NAME`, repeatable. JSON output gets a `picked` object in place of `body` and `response_headers`, masked like them; text output prints the values one per line. A path the response does not fit (not JSON) fails the run and keeps the body.
 - `collection redact <collection> RULE...` masks response values (`jsonpath:$.data.token`, `header:Set-Cookie`) in the records and agent-mode output of every request in a collection, as `--redact` does for one request. Without rules it lists them; `--remove` takes one away and is refused in agent mode. `collection show` lists the rules.
 
 ## [v0.9.6] - 2026-12-17
@@ -406,7 +407,7 @@ Refs: API flow testing PRD
 - **SearchModal mutation bug** — Fixed `View()` method mutating live state (`sm.results` truncation moved to local `displayResults` variable)
 - **Test updates** — All tests updated for Bubbletea v2 API (`KeyMsg` → `KeyPressMsg`, view content accessed via `.Content` field)
 
-## [Unreleased] - Security Hardening
+## Security hardening (released in v0.1.19, 2026-04-11)
 
 Full codebase audit fixing 21 critical issues and 30+ robustness improvements across 35 files.
 

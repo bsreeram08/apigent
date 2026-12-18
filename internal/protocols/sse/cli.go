@@ -20,12 +20,12 @@ func SSECommand(db storage.DB) *cli.Command {
 			&cli.StringFlag{
 				Name:    "header",
 				Aliases: []string{"H"},
-				Usage:   "Custom headers (key:value format, use multiple times for multiple headers)",
+				Usage:   "Header key:value (repeatable)",
 			},
 			&cli.StringFlag{
 				Name:    "event",
 				Aliases: []string{"e"},
-				Usage:   "Filter by event type (can be specified multiple times)",
+				Usage:   "Event type to keep (repeatable)",
 			},
 			&cli.StringFlag{
 				Name:    "last-event-id",

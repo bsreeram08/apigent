@@ -285,6 +285,15 @@ Agent mode:
  "body":{"id":"u-123","auth":"Bearer *****"}}
 ```
 
+To keep the output small, `--pick` returns only the parts you need instead of the body and response headers. Pass a JSON path or `header:NAME`, as often as needed; a missing key is `null`. Secrets are masked as in the body.
+
+```bash
+apigent run create-order --env dev --pick '$.data.orderId' --pick header:Location
+# {"request":"create-order","ok":true,"status":201,...,"picked":{"$.data.orderId":"ord_9","header:Location":"/orders/ord_9"}}
+```
+
+Outside JSON mode, `--pick` prints just the values, one per line, so `id=$(apigent run create-order --pick '$.data.orderId')` works in scripts.
+
 A failed run has `error`, `failure_phase` and, for resolution problems, a `problems` list (`missing`, `leftover_placeholder`, `bad_type`, `unknown_dynamic`, `auth`). Pass `short_id` to `apigent diag <id> --json`.
 
 | Exit code | Meaning |

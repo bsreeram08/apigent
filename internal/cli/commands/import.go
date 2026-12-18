@@ -33,7 +33,7 @@ func ImportCommand(db storage.DB) *cli.Command {
 			&cli.StringFlag{
 				Name:    "format",
 				Aliases: []string{"fmt"},
-				Usage:   "Format to import as: openapi, postman, insomnia, har, bruno, yaak, gurl (detected from the file content if not specified)",
+				Usage:   "openapi, postman, insomnia, har, bruno, yaak or gurl (default: detected)",
 			},
 			&cli.BoolFlag{
 				Name:    "list",
@@ -46,12 +46,12 @@ func ImportCommand(db storage.DB) *cli.Command {
 			},
 			&cli.StringFlag{
 				Name:  "base-url",
-				Usage: "OpenAPI: use this instead of the spec's server URL, e.g. '{{BASE_URL}}' to switch hosts per environment",
+				Usage: "OpenAPI: URL to use instead of the spec's server, e.g. '{{BASE_URL}}'",
 			},
 			&cli.StringFlag{
 				Name:    "collection",
 				Aliases: []string{"c"},
-				Usage:   "Put the imported requests in this collection (created if missing; in a .gurl/ project it is created there)",
+				Usage:   "Collection for the imported requests (created if missing)",
 			},
 		},
 		Action: func(ctx context.Context, c *cli.Command) error {
