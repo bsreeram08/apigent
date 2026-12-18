@@ -86,7 +86,7 @@ func CollectionRunCommand(db storage.DB, envStorage env.Store, opts ...Option) *
 			},
 			&cli.StringFlag{
 				Name:  "confirm-env",
-				Usage: "Name of the protected environment, to send requests that change data (POST, PUT, PATCH, DELETE) to it without being asked; refused in agent mode",
+				Usage: "Protected environment's name: send writes without asking (not in agent mode)",
 			},
 			&cli.BoolFlag{
 				Name:    "json",

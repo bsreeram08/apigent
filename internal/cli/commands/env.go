@@ -407,7 +407,7 @@ func EnvCommand(db env.Store) *cli.Command {
 			},
 			{
 				Name:      "protect",
-				Usage:     "Protect an environment such as production: agent mode may only send GET, HEAD and OPTIONS to it and cannot change it; other requests ask a person to confirm (or --confirm-env <name>)",
+				Usage:     "Agent mode may only read it (GET, HEAD, OPTIONS), not change it; people confirm writes",
 				UsageText: "apigent env protect <env>",
 				Action: func(ctx context.Context, c *cli.Command) error {
 					e, err := envArg(db, c)
@@ -426,7 +426,7 @@ func EnvCommand(db env.Store) *cli.Command {
 			},
 			{
 				Name:      "unprotect",
-				Usage:     "Remove protection from an environment; a person at a terminal types its name to confirm (refused with --no-input and in agent mode)",
+				Usage:     "Remove protection; a person at a terminal confirms",
 				UsageText: "apigent env unprotect <env>",
 				Action: func(ctx context.Context, c *cli.Command) error {
 					e, err := envArg(db, c)
