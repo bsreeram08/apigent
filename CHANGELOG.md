@@ -6,6 +6,7 @@
 
 - `run --pick` returns only part of a response: a JSON path (`$.data.id`) or `header:NAME`, repeatable. JSON output gets a `picked` object in place of `body` and `response_headers`, masked like them; text output prints the values one per line. A path the response does not fit (not JSON) fails the run and keeps the body.
 - `collection redact <collection> RULE...` masks response values (`jsonpath:$.data.token`, `header:Set-Cookie`) in the records and agent-mode output of every request in a collection, as `--redact` does for one request. Without rules it lists them; `--remove` takes one away and is refused in agent mode. `collection show` lists the rules.
+- `run --repeat N --concurrency C` sends a request N times (at most 10000), C at a time (at most 50), and prints one summary: succeeded and failed runs, counts by status, latency (min, avg, p50, p95, max) and the first failed runs with record ids. Exit code 1 when any run failed. `--assert` applies to each run. Every run is recorded.
 - Protected environments: `env protect <name>` (or `env create --protected`). Agent mode and `apigent mcp` may only send GET, HEAD and OPTIONS requests to a protected environment, and cannot `--persist` to it, change, delete or `exec` with it (exit 2, nothing sent). Outside agent mode, a request that changes data asks to type the environment name, or takes `--confirm-env <name>` (`run` and `collection run`). `env unprotect` needs a person at a terminal. `env list`/`env show` mark protected environments.
 
 ## [v0.9.6] - 2026-12-17
