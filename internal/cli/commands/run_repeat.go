@@ -61,7 +61,7 @@ func repeatOptionsOf(c *cli.Command) (n, concurrency int, err error) {
 	if concurrency < 1 || concurrency > maxConcurrency {
 		return 0, 0, cli.Exit(fmt.Sprintf("--concurrency must be between 1 and %d", maxConcurrency), 2)
 	}
-	for _, flag := range []string{"chain", "data", "dry-run", "persist", "output", "pick"} {
+	for _, flag := range []string{"chain", "data", "dry-run", "persist", "output", pickFlag} {
 		if c.IsSet(flag) {
 			return 0, 0, cli.Exit(fmt.Sprintf("--repeat cannot be combined with --%s", flag), 2)
 		}
