@@ -376,19 +376,19 @@ func collectionUnsetVarCommand(db storage.DB) *cli.Command {
 func collectionRedactCommand(db storage.DB) *cli.Command {
 	return &cli.Command{
 		Name:  "redact",
-		Usage: "Mask response values in the records of every request in a collection (and in agent-mode output): jsonpath:$.a.b or header:NAME; without rules, list them",
+		Usage: "Mask response values (jsonpath:$.a, header:NAME) in every request; no rules: list them",
 		UsageText: "apigent collection redact <collection> RULE [RULE...]\n" +
 			"   apigent collection redact payments 'jsonpath:$.data.card.number' header:Set-Cookie\n" +
 			"   apigent collection redact payments --remove header:Set-Cookie",
 		Flags: []cli.Flag{
 			&cli.StringSliceFlag{
 				Name:  "remove",
-				Usage: "Rule to remove (can repeat); refused in agent mode",
+				Usage: "Rule to remove (not in agent mode)",
 			},
 			&cli.BoolFlag{
 				Name:    "json",
 				Aliases: []string{"j"},
-				Usage:   "JSON output: the collection's rules",
+				Usage:   "JSON output",
 			},
 		},
 		Action: jsonAction(func(ctx context.Context, c *cli.Command) error {
