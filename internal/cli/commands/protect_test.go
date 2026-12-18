@@ -1,8 +1,6 @@
 package commands
 
 import (
-	"context"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -13,7 +11,6 @@ import (
 	"github.com/bsreeram08/apigent/internal/storage"
 	"github.com/bsreeram08/apigent/internal/storage/memstore"
 	"github.com/bsreeram08/apigent/pkg/types"
-	"github.com/urfave/cli/v3"
 )
 
 // protectedFixture has environment "prod" (protected) and "dev", and
@@ -42,27 +39,6 @@ func protectedFixture(t *testing.T) (storage.DB, env.Store, *atomic.Int32) {
 	saveTestRequest(t, db, &types.SavedRequest{Name: "read", Method: "GET", URL: "{{BASE_URL}}/r", Collection: "shop", Extracts: []types.Extract{{Name: "uid", Source: "jsonpath:$.id"}}})
 	saveTestRequest(t, db, &types.SavedRequest{Name: "write", Method: "POST", URL: "{{BASE_URL}}/w", Collection: "shop"})
 	return db, store, &hits
-}
-
-// runWithInput runs cmd with args, keeping cli.Exit from exiting the test, with
-// input as its stdin.
-func runWithInput(t *testing.T, cmd *cli.Command, input string, args ...string) (stdout, stderr string, err error) {
-	t.Helper()
-	cmd.ExitErrHandler = func(context.Context, *cli.Command, error) {}
-	cmd.Reader = strings.NewReader(input)
-	stdout, stderr = captureStreams(t, func() { err = cmd.Run(context.Background(), args) })
-	return stdout, stderr, err
-}
-
-func exitCode(err error) int {
-	var exit cli.ExitCoder
-	if errors.As(err, &exit) {
-		return exit.ExitCode()
-	}
-	if err != nil {
-		return 1
-	}
-	return 0
 }
 
 func setInteractive(t *testing.T, on bool) {
