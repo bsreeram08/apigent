@@ -54,6 +54,7 @@ func CollectionCommand(db storage.DB, envStorage env.Store, runnerOpts ...runner
 			collectionCreateCommand(db),
 			collectionSetVarCommand(db),
 			collectionUnsetVarCommand(db),
+			collectionRedactCommand(db),
 			collectionMigrateCommand(db),
 			collectionUnlockCommand(db),
 			collectionExportCommand(db),
@@ -105,6 +106,9 @@ func collectionShowCommand(db storage.DB) *cli.Command {
 			}
 			fmt.Printf("Requests:   %d\n", len(requests))
 			printCollectionVariables(collection)
+			if collection != nil && len(collection.RedactResponse) > 0 {
+				fmt.Printf("Redacted in every response: %s\n", strings.Join(collection.RedactResponse, ", "))
+			}
 			fmt.Println()
 			for _, req := range requests {
 				method := req.Method
@@ -129,7 +133,9 @@ type collectionShowOutput struct {
 	ID        string            `json:"id,omitempty"`
 	Variables map[string]string `json:"variables"`
 	Secrets   []string          `json:"secrets"`
-	Requests  []collectionReq   `json:"requests"`
+	// Redact are the response redact rules applied to every request.
+	Redact   []string        `json:"redact,omitempty"`
+	Requests []collectionReq `json:"requests"`
 }
 
 type collectionReq struct {
@@ -145,6 +151,7 @@ func collectionShowOutputOf(name string, collection *types.Collection, requests 
 	out := collectionShowOutput{Name: name, Variables: map[string]string{}, Secrets: []string{}, Requests: []collectionReq{}}
 	if collection != nil {
 		out.ID = collection.ID
+		out.Redact = collection.RedactResponse
 		for key, value := range collection.Variables {
 			if collection.IsSecret(key) {
 				out.Secrets = append(out.Secrets, key)
@@ -361,6 +368,90 @@ func collectionUnsetVarCommand(db storage.DB) *cli.Command {
 			fmt.Printf("✓ Updated collection '%s'\n", collection.Name)
 			return nil
 		},
+	}
+}
+
+// collectionRedactCommand adds (or removes) response redact rules applied
+// to every request of a collection.
+func collectionRedactCommand(db storage.DB) *cli.Command {
+	return &cli.Command{
+		Name:  "redact",
+		Usage: "Mask response values (jsonpath:$.a, header:NAME) in every request; no rules: list them",
+		UsageText: "apigent collection redact <collection> RULE [RULE...]\n" +
+			"   apigent collection redact payments 'jsonpath:$.data.card.number' header:Set-Cookie\n" +
+			"   apigent collection redact payments --remove header:Set-Cookie",
+		Flags: []cli.Flag{
+			&cli.StringSliceFlag{
+				Name:  "remove",
+				Usage: "Rule to remove (not in agent mode)",
+			},
+			&cli.BoolFlag{
+				Name:    "json",
+				Aliases: []string{"j"},
+				Usage:   "JSON output",
+			},
+		},
+		Action: jsonAction(func(ctx context.Context, c *cli.Command) error {
+			args := c.Args()
+			if args.Len() < 1 {
+				return cli.Exit("usage: collection redact <collection> RULE [RULE...]", 2)
+			}
+			collection, err := db.GetCollectionByName(args.Get(0))
+			if err != nil || collection == nil {
+				return fmt.Errorf("collection '%s' not found; create it with '%s collection create %s'", args.Get(0), brand.Name, args.Get(0))
+			}
+			add := args.Slice()[1:]
+			remove := c.StringSlice("remove")
+			if len(remove) > 0 && agentMode(c) {
+				return cli.Exit("agent mode cannot remove redact rules; ask a person to do this", 2)
+			}
+			for _, rule := range add {
+				if err := redact.ValidResponseRule(strings.TrimSpace(rule)); err != nil {
+					return cli.Exit(err.Error(), 2)
+				}
+			}
+			changed := false
+			for _, rule := range add {
+				rule = strings.TrimSpace(rule)
+				if !containsString(collection.RedactResponse, rule) {
+					collection.RedactResponse = append(collection.RedactResponse, rule)
+					changed = true
+				}
+			}
+			var notFound []string
+			for _, rule := range remove {
+				var removed bool
+				if collection.RedactResponse, removed = removeString(collection.RedactResponse, strings.TrimSpace(rule)); removed {
+					changed = true
+				} else {
+					notFound = append(notFound, rule)
+				}
+			}
+			if changed {
+				if err := db.SaveCollection(collection); err != nil {
+					return fmt.Errorf("failed to update collection: %w", err)
+				}
+			}
+			if len(notFound) > 0 {
+				fmt.Fprintf(os.Stderr, "note: not a rule of '%s': %s\n", collection.Name, strings.Join(notFound, ", "))
+			}
+			if jsonOutput(c) {
+				rules := collection.RedactResponse
+				if rules == nil {
+					rules = []string{}
+				}
+				return writeJSON(os.Stdout, map[string]any{"collection": collection.Name, "redact": rules})
+			}
+			if len(collection.RedactResponse) == 0 {
+				fmt.Printf("Collection '%s' has no redact rules\n", collection.Name)
+				return nil
+			}
+			fmt.Printf("Redacted in every response of '%s':\n", collection.Name)
+			for _, rule := range collection.RedactResponse {
+				fmt.Printf("  %s\n", rule)
+			}
+			return nil
+		}),
 	}
 }
 

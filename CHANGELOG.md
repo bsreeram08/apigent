@@ -5,6 +5,7 @@
 ### Added
 
 - `run --pick` returns only part of a response: a JSON path (`$.data.id`) or `header:NAME`, repeatable. JSON output gets a `picked` object in place of `body` and `response_headers`, masked like them; text output prints the values one per line. A path the response does not fit (not JSON) fails the run and keeps the body.
+- `collection redact <collection> RULE...` masks response values (`jsonpath:$.data.token`, `header:Set-Cookie`) in the records and agent-mode output of every request in a collection, as `--redact` does for one request. Without rules it lists them; `--remove` takes one away and is refused in agent mode. `collection show` lists the rules.
 
 ## [v0.9.6] - 2026-12-17
 

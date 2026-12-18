@@ -558,12 +558,20 @@ func (r *Runner) PlanSavedRequest(ctx context.Context, req *types.SavedRequest, 
 // updated with extracted and script variables so later requests see them.
 func (r *Runner) runRequestLifecycle(ctx context.Context, req *types.SavedRequest, scopes resolve.Scopes, defaultPersistOrigin resolve.Origin, extractedVars map[string]string, dryRun bool, plannedVarSources map[string]string) *SingleRequestExecution {
 	start := time.Now()
+	req, rulesErr := WithCollectionRules(r.db, req)
 	scopes = resolve.WithAsk(scopes, req)
 	result := &RequestResult{
 		RequestName: req.Name,
 	}
 	execution := &SingleRequestExecution{Result: result, saved: req, scopes: scopes}
 	execution.attempted = &client.Request{Method: req.Method, URL: req.URL, Headers: convertHeaders(req.Headers), Body: req.Body}
+	if rulesErr != nil {
+		// Without the rules the response could be recorded unmasked.
+		result.Error = rulesErr.Error()
+		result.FailurePhase = FailurePhaseRequestBuild
+		result.Duration = time.Since(start)
+		return execution
+	}
 
 	dirtyVars := make(map[string]string)
 	dirtyVarOrigins := make(map[string]resolve.Origin)
