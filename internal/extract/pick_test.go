@@ -1,6 +1,10 @@
 package extract
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/bsreeram08/apigent/pkg/types"
+)
 
 func TestPick(t *testing.T) {
 	body := []byte(`{"data":{"id":"ord_1","amount":12345678901234567890,"items":[{"sku":"a"}],"note":null,"ok":true}}`)
@@ -46,6 +50,25 @@ func TestPickErrors(t *testing.T) {
 	} {
 		if _, err := Pick([]byte(tc.body), nil, tc.expr); err == nil {
 			t.Errorf("Pick(%q, %q) should fail", tc.body, tc.expr)
+		}
+	}
+}
+
+func TestPickHeaderJoinsValues(t *testing.T) {
+	got, err := Pick(nil, map[string][]string{"X-Result": {"first", "second"}}, "header:x-result")
+	if err != nil || string(got) != `"first, second"` {
+		t.Fatalf("Pick = %s, %v; want every value joined as in response_headers", got, err)
+	}
+}
+
+func TestExtractKeepsNullArrayElementAndNullBody(t *testing.T) {
+	for _, tc := range []struct{ body, rule string }{
+		{`[null]`, "jsonpath:$[0]"},
+		{`null`, "jsonpath:$"},
+	} {
+		got, err := NewExtractor().Extract([]byte(tc.body), nil, []types.Extract{{Name: "v", Source: tc.rule}})
+		if err != nil || got["v"] != "null" {
+			t.Errorf("%s on %s = %q, %v; want \"null\" as before", tc.rule, tc.body, got["v"], err)
 		}
 	}
 }

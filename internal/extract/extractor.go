@@ -64,13 +64,44 @@ func (e *Extractor) extractJSONPath(body []byte, path string) (string, error) {
 	if len(body) == 0 {
 		return "", nil
 	}
-	data, err := decodeJSON(body)
-	if err != nil {
-		return "", err
+
+	var data interface{}
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.UseNumber() // keep large ids and amounts exact instead of 1e+06
+	if err := dec.Decode(&data); err != nil {
+		return "", fmt.Errorf("invalid JSON: %w", err)
 	}
-	current, _, err := lookupJSONPath(data, path)
-	if err != nil || current == nil {
-		return "", err
+
+	// Minimal JSONPath: dotted keys with optional [n] array indexes,
+	// e.g. $.data.items[0].id
+	path = strings.TrimPrefix(strings.TrimPrefix(path, "$"), ".")
+	path = strings.ReplaceAll(path, "[", ".[")
+
+	current := data
+	for _, part := range strings.Split(path, ".") {
+		if part == "" {
+			continue
+		}
+		if strings.HasPrefix(part, "[") && strings.HasSuffix(part, "]") {
+			idx, err := strconv.Atoi(part[1 : len(part)-1])
+			arr, ok := current.([]interface{})
+			if err != nil || !ok {
+				return "", fmt.Errorf("cannot index %s", part)
+			}
+			if idx < 0 || idx >= len(arr) {
+				return "", nil
+			}
+			current = arr[idx]
+			continue
+		}
+		m, ok := current.(map[string]interface{})
+		if !ok {
+			return "", fmt.Errorf("cannot traverse path at %s", part)
+		}
+		current = m[part]
+		if current == nil {
+			return "", nil
+		}
 	}
 
 	switch v := current.(type) {
@@ -84,55 +115,6 @@ func (e *Extractor) extractJSONPath(body []byte, path string) (string, error) {
 		b, _ := json.Marshal(v)
 		return string(b), nil
 	}
-}
-
-// decodeJSON decodes body keeping numbers exact (large ids and amounts stay
-// as written instead of becoming 1e+06).
-func decodeJSON(body []byte) (any, error) {
-	var data any
-	dec := json.NewDecoder(bytes.NewReader(body))
-	dec.UseNumber()
-	if err := dec.Decode(&data); err != nil {
-		return nil, fmt.Errorf("invalid JSON: %w", err)
-	}
-	return data, nil
-}
-
-// lookupJSONPath walks a minimal JSONPath: dotted keys with optional [n]
-// array indexes, e.g. $.data.items[0].id. found is false when a key or
-// index is missing; err is set when the path does not fit the data's shape.
-func lookupJSONPath(data any, path string) (value any, found bool, err error) {
-	path = strings.TrimPrefix(strings.TrimPrefix(path, "$"), ".")
-	path = strings.ReplaceAll(path, "[", ".[")
-
-	current := data
-	for _, part := range strings.Split(path, ".") {
-		if part == "" {
-			continue
-		}
-		if strings.HasPrefix(part, "[") && strings.HasSuffix(part, "]") {
-			idx, err := strconv.Atoi(part[1 : len(part)-1])
-			arr, ok := current.([]any)
-			if err != nil || !ok {
-				return nil, false, fmt.Errorf("cannot index %s", part)
-			}
-			if idx < 0 || idx >= len(arr) {
-				return nil, false, nil
-			}
-			current = arr[idx]
-			continue
-		}
-		m, ok := current.(map[string]any)
-		if !ok {
-			return nil, false, fmt.Errorf("cannot traverse path at %s", part)
-		}
-		next, ok := m[part]
-		if !ok || next == nil {
-			return nil, ok, nil
-		}
-		current = next
-	}
-	return current, true, nil
 }
 
 func (e *Extractor) extractHeader(headers map[string][]string, name string) string {
