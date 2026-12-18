@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [v0.9.8] - 2026-12-18
 
 ### Added
 
@@ -9,6 +9,7 @@
 ### Fixed
 
 - `run --assert` (and `run --repeat --assert`) saved and printed assertion messages that quote a response value as received, so a value under a `--redact` rule or a secret showed up in the record and on stderr. They are now masked.
+- A value an extraction writes over a secret variable stays secret, and an execution's secrets include its ask, secret CLI and secret runtime values as sent, not only as they stand after extraction. A secret echoed back by a later response is masked in its record and agent-mode output.
 
 ### Changed
 
