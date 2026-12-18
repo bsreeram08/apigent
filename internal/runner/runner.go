@@ -821,7 +821,9 @@ func recordUpdates(scopes resolve.Scopes, defaultPersistOrigin resolve.Origin, e
 		if existing, ok := current[key]; ok {
 			origin = existing.Origin
 		}
-		scopes.Runtime[key] = resolve.Var{Value: value, Origin: origin}
+		// A value replacing a secret one stays secret: it is likely the
+		// same value echoed back, and the old one was already sent.
+		scopes.Runtime[key] = resolve.Var{Value: value, Origin: origin, Secret: scopes.Runtime[key].Secret}
 		extractedVars[key] = value
 		if scopes.Ask[key] {
 			continue

@@ -194,7 +194,7 @@ func (fr *flowRun) run(ctx context.Context) error {
 		// field, say) stays secret in the steps after it.
 		stepSecrets := execution.Secrets()
 		for key, value := range execution.Result.DirtyVars {
-			runtime[key] = resolve.Var{Value: value, Origin: execution.Result.DirtyVarOrigins[key], Secret: redact.Replace(value, stepSecrets) != value}
+			runtime[key] = resolve.Var{Value: value, Origin: execution.Result.DirtyVarOrigins[key], Secret: runtime[key].Secret || redact.Replace(value, stepSecrets) != value}
 		}
 		rec := execution.Record(envName(fr.env))
 		if rec == nil {

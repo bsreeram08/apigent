@@ -290,7 +290,8 @@ func TestFlowKeepsSecretsSecretAcrossSteps(t *testing.T) {
 	}
 	saveTestRequest(t, fx.db, &types.SavedRequest{Name: "use-session", Method: "POST", URL: "{{BASE}}/orders", Body: `{"ref":"{{session}}"}`})
 	saveTestRequest(t, fx.db, &types.SavedRequest{Name: "echo-key", Method: "POST", URL: "{{BASE}}/echo", Body: `{"k":"{{carry}}"}`})
-	saveTestRequest(t, fx.db, &types.SavedRequest{Name: "echo-session", Method: "POST", URL: "{{BASE}}/echo", Body: `{"s":"{{session}}"}`})
+	saveTestRequest(t, fx.db, &types.SavedRequest{Name: "echo-session", Method: "POST", URL: "{{BASE}}/echo", Body: `{"s":"{{session}}"}`,
+		Extracts: []types.Extract{{Name: "session", Source: "jsonpath:$.s"}}}) // the echo overwrites session
 	f := `
 name: secrets
 steps:
@@ -303,6 +304,8 @@ steps:
     request: echo-key
     vars: {carry: "{{API_TOKEN}}"}
   - id: echo2
+    request: echo-session
+  - id: echo3
     request: echo-session
 `
 	got, stdout, err := fx.run(t, writeFlow(t, f), "--env", "beta")
