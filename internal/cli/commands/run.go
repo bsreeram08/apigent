@@ -112,7 +112,7 @@ func RunCommand(db storage.DB, envStorage env.Store, runnerOpts ...runner.Option
 			},
 			&cli.StringSliceFlag{
 				Name:  pickFlag,
-				Usage: "Print only part of the response: a JSON path ($.data.id) or header:NAME; repeat for several. JSON output gets \"picked\" in place of body and headers",
+				Usage: "Print only $.json.path or header:NAME (repeatable); JSON gets \"picked\", not body",
 			},
 			&cli.BoolFlag{
 				// Used by `apigent mcp` to pass values the user typed in an
