@@ -38,12 +38,15 @@ type runOutput struct {
 	ResponseHeaders map[string]string `json:"response_headers,omitempty"`
 	// Body is the response body (the request body for dry runs): the parsed
 	// JSON value when it is valid JSON, otherwise a string.
-	Body         any                     `json:"body,omitempty"`
-	Error        string                  `json:"error,omitempty"`
-	FailurePhase string                  `json:"failure_phase,omitempty"`
-	Problems     []problemOutput         `json:"problems,omitempty"`
-	Assertions   []types.AssertionRecord `json:"assertions,omitempty"`
-	Extracted    map[string]string       `json:"extracted,omitempty"`
+	Body any `json:"body,omitempty"`
+	// Picked holds the values --pick selected, by expression, in place of
+	// the body and response headers.
+	Picked       map[string]json.RawMessage `json:"picked,omitempty"`
+	Error        string                     `json:"error,omitempty"`
+	FailurePhase string                     `json:"failure_phase,omitempty"`
+	Problems     []problemOutput            `json:"problems,omitempty"`
+	Assertions   []types.AssertionRecord    `json:"assertions,omitempty"`
+	Extracted    map[string]string          `json:"extracted,omitempty"`
 	// Extracts are the planned extractions; dry runs only.
 	Extracts  []types.Extract  `json:"extracts,omitempty"`
 	Persisted *persistedOutput `json:"persisted,omitempty"`
