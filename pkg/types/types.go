@@ -184,14 +184,17 @@ func ShortID(id string) string {
 
 // Collection represents a collection of requests
 type Collection struct {
-	ID         string                `json:"id"`
-	Name       string                `json:"name"`
-	AuthConfig *AuthConfig           `json:"auth_config,omitempty"`
-	Variables  map[string]string     `json:"variables,omitempty"`
-	SecretKeys map[string]bool       `json:"secret_keys,omitempty"`
-	Encryption *CollectionEncryption `json:"encryption,omitempty"`
-	CreatedAt  int64                 `json:"created_at"`
-	UpdatedAt  int64                 `json:"updated_at"`
+	ID         string            `json:"id"`
+	Name       string            `json:"name"`
+	AuthConfig *AuthConfig       `json:"auth_config,omitempty"`
+	Variables  map[string]string `json:"variables,omitempty"`
+	SecretKeys map[string]bool   `json:"secret_keys,omitempty"`
+	// RedactResponse are response redact rules (as on a saved request)
+	// applied to every request of the collection.
+	RedactResponse []string              `json:"redact_response,omitempty"`
+	Encryption     *CollectionEncryption `json:"encryption,omitempty"`
+	CreatedAt      int64                 `json:"created_at"`
+	UpdatedAt      int64                 `json:"updated_at"`
 }
 
 // CollectionEncryption describes how collection secret variables are encrypted

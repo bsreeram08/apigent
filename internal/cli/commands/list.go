@@ -26,7 +26,7 @@ func ListCommand(db storage.DB) *cli.Command {
 			&cli.StringFlag{
 				Name:    "pattern",
 				Aliases: []string{"p"},
-				Usage:   "Search name, folder, URL and header values, ignoring case; every word must match (e.g. \"amex prod\")",
+				Usage:   "Words that must all match name, folder, URL or headers (any case)",
 			},
 			&cli.StringFlag{
 				Name:    "collection",
@@ -55,7 +55,7 @@ func ListCommand(db storage.DB) *cli.Command {
 			&cli.StringFlag{
 				Name:    "format",
 				Aliases: []string{"f"},
-				Usage:   "Output format: table (folder tree) or list (one request per line, tab-separated name, method, collection; for grep or fzf)",
+				Usage:   "table (folder tree) or list (name, method, collection per line, tab-separated)",
 				Value:   "table",
 			},
 			&cli.IntFlag{

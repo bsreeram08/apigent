@@ -228,7 +228,7 @@ func ReceiveCommand(db storage.DB) *cli.Command {
 			&cli.BoolFlag{Name: "force", Aliases: []string{"f"}, Usage: "Overwrite existing requests with the same name"},
 			&cli.BoolFlag{Name: "dry-run", Usage: "Show the bundle's contents without importing"},
 			&cli.BoolFlag{Name: "yes", Aliases: []string{"y"}, Usage: "Import without asking for confirmation"},
-			&cli.BoolFlag{Name: "require-signed", Usage: "Refuse bundles that are unsigned or whose signer can't be checked against GitHub"},
+			&cli.BoolFlag{Name: "require-signed", Usage: "Refuse unsigned bundles and signers GitHub can't confirm"},
 			&cli.BoolFlag{Name: "update-keys", Usage: "Accept and re-pin the sender's changed GitHub keys"},
 		},
 		Action: func(ctx context.Context, c *cli.Command) error {

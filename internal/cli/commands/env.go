@@ -31,7 +31,7 @@ func EnvCommand(db env.Store) *cli.Command {
 					&cli.StringSliceFlag{
 						Name:    "var",
 						Aliases: []string{"v"},
-						Usage:   "Variable in KEY=VALUE format (can repeat); KEY=- reads the value from stdin",
+						Usage:   "KEY=VALUE (repeatable); KEY=- reads stdin",
 					},
 					&cli.StringSliceFlag{
 						Name:    "secret",
@@ -302,7 +302,7 @@ func EnvCommand(db env.Store) *cli.Command {
 					&cli.StringSliceFlag{
 						Name:    "var",
 						Aliases: []string{"v"},
-						Usage:   "Variable in KEY=VALUE format (can repeat); positional KEY=VALUE or KEY VALUE also supported; value - reads from stdin",
+						Usage:   "KEY=VALUE (repeatable; positional KEY=VALUE or KEY VALUE too); value - reads stdin",
 					},
 					&cli.StringSliceFlag{
 						Name:    "secret",
@@ -366,7 +366,7 @@ func EnvCommand(db env.Store) *cli.Command {
 					&cli.StringSliceFlag{
 						Name:    "var",
 						Aliases: []string{"v"},
-						Usage:   "Variable key to remove (can repeat); positional KEY also supported",
+						Usage:   "Key to remove (repeatable; positional too)",
 					},
 				},
 				Action: func(ctx context.Context, c *cli.Command) error {

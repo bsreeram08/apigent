@@ -44,7 +44,7 @@ func ExportCommand(db storage.DB) *cli.Command {
 			&cli.StringFlag{
 				Name:    "format",
 				Aliases: []string{"fmt"},
-				Usage:   "Export format (only gurl format is supported)",
+				Usage:   "Export format (gurl only)",
 				Value:   "gurl",
 			},
 			&cli.StringFlag{

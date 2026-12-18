@@ -110,7 +110,13 @@ func RunCommand(db storage.DB, envStorage env.Store, runnerOpts ...runner.Option
 				Aliases: []string{"j"},
 				Usage:   "JSON object per execution (NDJSON for --chain/--data), nothing else on stdout",
 			},
+			&cli.StringSliceFlag{
+				Name:  pickFlag,
+				Usage: "Print only $.json.path or header:NAME (repeatable); JSON gets \"picked\", not body",
+			},
 			confirmEnvFlagDef(),
+			repeatFlagDefs()[0],
+			repeatFlagDefs()[1],
 			&cli.BoolFlag{
 				// Used by `apigent mcp` to pass values the user typed in an
 				// elicitation without putting them on the command line.
@@ -147,6 +153,13 @@ func RunCommand(db storage.DB, envStorage env.Store, runnerOpts ...runner.Option
 			}
 			if c.Bool("persist") && c.Bool("dry-run") {
 				return cli.Exit("--persist and --dry-run cannot be used together", 2)
+			}
+			if _, err := picksOf(c); err != nil {
+				return err
+			}
+			repeat, concurrency, err := repeatOptionsOf(c)
+			if err != nil {
+				return err
 			}
 
 			enableChain := c.Bool("chain")
@@ -192,6 +205,10 @@ func RunCommand(db storage.DB, envStorage env.Store, runnerOpts ...runner.Option
 				return executeDryRun(ctx, db, envStorage, name, runEnv, in, os.Stdout)
 			}
 
+			if repeat > 0 {
+				return executeRepeat(ctx, db, envStorage, name, runEnv, in, c, repeat, concurrency, runnerOpts)
+			}
+
 			if dataFile != "" {
 				return executeDataDriven(ctx, db, envStorage, name, runEnv, in, c, persistEnvName, runnerOpts)
 			}
@@ -225,6 +242,7 @@ func executeChain(ctx context.Context, db storage.DB, envStorage env.Store, name
 	currentCollectionName := ""
 	chainStarted := false
 	jsonOut, strict := jsonOutput(c), agentMode(c)
+	pick := picks(c.StringSlice(pickFlag))
 	reported := func(err error) error {
 		if jsonOut {
 			return markReported(err)
@@ -234,6 +252,11 @@ func executeChain(ctx context.Context, db storage.DB, envStorage env.Store, name
 	// In JSON mode each step is one line; the persist summary goes on the
 	// last one.
 	steps := &ndjsonWriter{w: os.Stdout}
+	addStep := func(out runOutput) {
+		out, pickErr := pick.apply(out)
+		chainAssertionErr = mergeAssertionErrors(chainAssertionErr, pickErr)
+		steps.add(out)
+	}
 	finish := func(err error) error {
 		if !c.Bool("persist") && !jsonOut {
 			warnUnpersisted(os.Stderr, dirtyForPersist)
@@ -322,7 +345,7 @@ func executeChain(ctx context.Context, db storage.DB, envStorage env.Store, name
 			rec := execution.Record(envName(runEnv))
 			failed = keepRecord(db, rec)
 			if jsonOut {
-				steps.add(executionOutput(execution, rec, strict))
+				addStep(executionOutput(execution, rec, strict))
 			}
 			return finish(reported(fmt.Errorf("%s", rec.Error))) // redacted copy of Result.Error
 		}
@@ -367,10 +390,13 @@ func executeChain(ctx context.Context, db storage.DB, envStorage env.Store, name
 		}
 
 		if jsonOut {
-			steps.add(executionOutput(execution, rec, strict))
+			addStep(executionOutput(execution, rec, strict))
 		} else {
-			format := c.String("format")
-			if err := printResponse(stdout, clientReq.Method, clientReq.URL, resp, format); err != nil {
+			if len(pick) > 0 {
+				if err := pick.print(stdout, resp); err != nil {
+					return finish(err)
+				}
+			} else if err := printResponse(stdout, clientReq.Method, clientReq.URL, resp, c.String("format")); err != nil {
 				return finish(err)
 			}
 			printFailureNotice(os.Stderr, failed, stdout)
@@ -415,6 +441,7 @@ func executeSingleRequest(ctx context.Context, db storage.DB, envStorage env.Sto
 	}
 	execution := runner.NewRunner(db, envStorage, runnerOpts...).RunSavedRequestInScopes(ctx, req, scopes)
 	jsonOut, strict := jsonOutput(c), agentMode(c)
+	pick := picks(c.StringSlice(pickFlag))
 	reported := func(err error) error {
 		if jsonOut {
 			return markReported(err)
@@ -444,7 +471,11 @@ func executeSingleRequest(ctx context.Context, db storage.DB, envStorage env.Sto
 	} else if !jsonOut {
 		warnUnpersisted(os.Stderr, execution.Result.DirtyVars)
 	}
+	// emit writes out, with only the picked values when --pick is set; a
+	// --pick expression that does not fit the response is kept in pickErr.
+	var pickErr error
 	emit := func(out runOutput) error {
+		out, pickErr = pick.apply(out)
 		out.Persisted = persistedOutputOf(persisted)
 		return writeJSONLine(os.Stdout, out)
 	}
@@ -480,8 +511,7 @@ func executeSingleRequest(ctx context.Context, db storage.DB, envStorage env.Sto
 			failed = keepRecord(db, rec)
 			return fmt.Errorf("failed to parse assertions: %w", err)
 		}
-		evaluator := assertions.NewEvaluator()
-		results := evaluator.Evaluate(&resp, asserts, assertionVarsFromResult(execution.Result))
+		results := applyCLIAssertions(rec, execution, asserts)
 		summary := assertions.Summarize(results)
 
 		if !jsonOut {
@@ -490,20 +520,8 @@ func executeSingleRequest(ctx context.Context, db storage.DB, envStorage env.Sto
 				fmt.Fprintf(os.Stderr, "%s\n", r.Message)
 			}
 		}
-
-		rec.Assertions = append(rec.Assertions, runner.AssertionRecords(results)...)
-		// A status asserted on the command line is expected, as when saved.
-		if runner.StatusAsserted(results) {
-			rec.StatusAsserted = true
-			if rec.FailurePhase == runner.FailurePhaseStatus {
-				rec.FailurePhase = ""
-			}
-		}
 		if summary.Failed > 0 {
 			assertionErr = mergeAssertionErrors(assertionErr, fmt.Errorf("assertion failed: %s", cliAssertionFailureMessage(results)))
-			if rec.FailurePhase == "" {
-				rec.FailurePhase = runner.FailurePhaseAssertion
-			}
 		}
 	}
 
@@ -536,7 +554,13 @@ func executeSingleRequest(ctx context.Context, db storage.DB, envStorage env.Sto
 		if err := emit(executionOutput(execution, rec, strict)); err != nil {
 			return err
 		}
-		return reported(mergeAssertionErrors(assertionErr, httpFailure(c, rec)))
+		return reported(mergeAssertionErrors(mergeAssertionErrors(assertionErr, httpFailure(c, rec)), pickErr))
+	}
+	if len(pick) > 0 {
+		if err := pick.print(stdout, resp); err != nil {
+			return mergeAssertionErrors(err, assertionErr)
+		}
+		return mergeAssertionErrors(assertionErr, httpFailure(c, rec))
 	}
 	format := c.String("format")
 	if err := printResponse(stdout, clientReq.Method, clientReq.URL, resp, format); err != nil {
@@ -822,7 +846,17 @@ func executeDataDriven(ctx context.Context, db storage.DB, envStorage env.Store,
 	// In JSON mode each row is one line; the persist summary goes on the
 	// last one.
 	jsonOut, strict := jsonOutput(c), agentMode(c)
+	pick := picks(c.StringSlice(pickFlag))
+	var pickErr error
 	rows := &ndjsonWriter{w: os.Stdout}
+	addRow := func(out runOutput, row int) {
+		out.Row = row
+		out, err := pick.apply(out)
+		if pickErr == nil {
+			pickErr = err
+		}
+		rows.add(out)
+	}
 	err = loader.Iterate(func(rowVars map[string]string) error {
 		rowNum++
 
@@ -846,9 +880,7 @@ func executeDataDriven(ctx context.Context, db storage.DB, envStorage env.Store,
 			rec := execution.Record(envName(runEnv))
 			kept := keepRecord(db, rec)
 			if jsonOut {
-				out := executionOutput(execution, rec, strict)
-				out.Row = rowNum
-				rows.add(out)
+				addRow(executionOutput(execution, rec, strict), rowNum)
 				return nil
 			}
 			fmt.Fprintf(os.Stderr, "Row %d: request failed: %v\n", rowNum, rec.Error)
@@ -875,12 +907,15 @@ func executeDataDriven(ctx context.Context, db storage.DB, envStorage env.Store,
 		}
 
 		if jsonOut {
-			out := executionOutput(execution, built, strict)
-			out.Row = rowNum
-			rows.add(out)
+			addRow(executionOutput(execution, built, strict), rowNum)
 			return nil
 		}
 		fmt.Fprintf(os.Stdout, "Row %d [%s]: %d (%dms)\n", rowNum, name, resp.StatusCode, resp.Duration.Milliseconds())
+		if len(pick) > 0 {
+			if err := pick.print(os.Stdout, resp); err != nil && pickErr == nil {
+				pickErr = fmt.Errorf("row %d: %w", rowNum, err)
+			}
+		}
 		printFailureNotice(os.Stderr, rec, nil)
 
 		return nil
@@ -901,7 +936,13 @@ func executeDataDriven(ctx context.Context, db storage.DB, envStorage env.Store,
 		}
 	}
 
-	return rows.finish(persistedOutputOf(persisted))
+	if err := rows.finish(persistedOutputOf(persisted)); err != nil {
+		return err
+	}
+	if jsonOut {
+		return markReported(pickErr)
+	}
+	return pickErr
 }
 
 func convertHeaders(headers []types.Header) []client.Header {

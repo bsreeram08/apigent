@@ -162,6 +162,7 @@ apigent run "create service account" --var MERCHANT_ID=m-42
 - `--ask NAME` (or `{{NAME:ask}}` in the request) asks for the value on every run, without echo. It is never read from or written to an environment or collection, and it is masked in execution records.
 - On a terminal, `run` asks for any placeholder nothing fills, hidden when the variable is secret or its name looks like one (`*token*`, `*key*`, `*password*`). With `--no-input`, `--json`, `--agent` or a pipe it fails as before.
 - `--redact jsonpath:$.data.password` (also `[n]`, `[*]`, `.*`) or `--redact header:Set-Cookie` masks a response value in history, `diag`, `timeline` and `diff`; it is printed once on stdout (masked in agent mode). `--no-record-body` keeps the whole response body out of records. `edit` has `--remove-ask`, `--remove-redact` and `--record-body`.
+- `apigent collection redact payments 'jsonpath:$.data.token' header:Set-Cookie` applies the same rules to every request in a collection, including requests added later. Without rules it lists them; `--remove RULE` takes one away (refused in agent mode).
 - `apigent history delete <id>` and `apigent history clear <request> --yes` remove records.
 - In agent mode `--var` cannot set an ask variable. In `apigent mcp`, ask variables and placeholders named like secrets (ending in token, key, secret or password, such as `API_KEY` or `adminToken`) are not tool arguments: the server asks the user on a one-time page on `127.0.0.1` through MCP URL elicitation (protocol 2025-11-25), so the value never reaches the model. A client without URL elicitation gets a refusal that names the terminal command instead.
 - `{{$jwt(TOKEN).sub}}` fills in a claim of the JWT in `TOKEN` (the signature is not checked).
@@ -284,6 +285,15 @@ Agent mode:
  "body":{"id":"u-123","auth":"Bearer *****"}}
 ```
 
+To keep the output small, `--pick` returns only the parts you need instead of the body and response headers. Pass a JSON path or `header:NAME`, as often as needed; a missing key is `null`. Secrets are masked as in the body.
+
+```bash
+apigent run create-order --env dev --pick '$.data.orderId' --pick header:Location
+# {"request":"create-order","ok":true,"status":201,...,"picked":{"$.data.orderId":"ord_9","header:Location":"/orders/ord_9"}}
+```
+
+Outside JSON mode, `--pick` prints just the values, one per line, so `id=$(apigent run create-order --pick '$.data.orderId')` works in scripts.
+
 A failed run has `error`, `failure_phase` and, for resolution problems, a `problems` list (`missing`, `leftover_placeholder`, `bad_type`, `unknown_dynamic`, `auth`). Pass `short_id` to `apigent diag <id> --json`.
 
 | Exit code | Meaning |
@@ -291,6 +301,13 @@ A failed run has `error`, `failure_phase` and, for resolution problems, a `probl
 | 0 | Success. A non-2xx response is still 0 unless `--fail` is passed (`ok` is false in JSON). |
 | 1 | Error: not found, resolution problems, transport, script, extraction or assertion failure, non-2xx with `--fail`. |
 | 2 | Usage: missing argument with `--no-input`, conflicting flags, `--reveal` in agent mode. |
+
+`run --repeat N --concurrency C` sends a request N times, C at a time, and prints one summary instead of N bodies: runs that succeeded and failed, counts by status, latency (min, avg, p50, p95, max) and the first failed runs with their record ids. It exits 1 when any run failed; `--assert` applies to each run, so `--assert status=429` checks that a rate limit kicks in.
+
+```bash
+apigent run get-user --env staging --repeat 200 --concurrency 10 --json
+# {"request":"get-user","ok":true,"repeat":200,"concurrency":10,"succeeded":200,"failed":0,"statuses":{"200":200},"duration_ms":{"min":12,"avg":31,"p50":28,"p95":64,"max":120},...}
+```
 
 `compare` runs one request in two environments and prints only the differences, so an agent can check beta against production, or production before and after a deploy, without reading two full responses:
 
