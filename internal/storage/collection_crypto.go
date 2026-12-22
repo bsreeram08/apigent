@@ -50,7 +50,7 @@ func (s *FileStore) collectionForStorage(collection *types.Collection, dir strin
 	if collection.Encryption != nil && collection.Encryption.Mode == CollectionEncryptionModePassphrase {
 		return collectionForLocalKeyStorage(collection, nil)
 	}
-	key, err := s.getOrCreateCollectionKey(dir)
+	key, err := s.getOrCreateCollectionKey(collection.ID, dir)
 	if err != nil {
 		return nil, err
 	}
@@ -115,7 +115,7 @@ func (s *FileStore) decryptCollectionForUse(collection *types.Collection, dir st
 		return nil
 	}
 
-	key, err := s.readCollectionKey(dir)
+	key, err := s.readCollectionKey(collection.ID, dir)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return &CollectionLockedError{
@@ -151,15 +151,7 @@ func (s *FileStore) UnlockCollection(name string, passphrase string) error {
 		return fmt.Errorf("failed to unlock collection %q: %w", name, err)
 	}
 	if err := cacheCollectionPassphraseKey(collection.ID, collection.Encryption, key); err != nil {
-		return s.saveCollectionWithLocalKeyFallback(collection, err)
-	}
-	return nil
-}
-
-func (s *FileStore) saveCollectionWithLocalKeyFallback(collection *types.Collection, keychainErr error) error {
-	collection.Encryption = nil
-	if err := s.saveCollection(collection, true); err != nil {
-		return fmt.Errorf("failed to cache passphrase key in OS keychain (%v) and save local collection key: %w", keychainErr, err)
+		return fmt.Errorf("failed to cache passphrase key in OS keychain (collection %q remains locked): %w", name, err)
 	}
 	return nil
 }
@@ -175,19 +167,23 @@ func collectionLockedErrorForKeychain(collection *types.Collection, err error) *
 	}
 }
 
-func (s *FileStore) getOrCreateCollectionKey(dir string) ([]byte, error) {
-	return secrets.GetOrCreateKeyAt(collectionKeyPath(dir))
+func collectionLocalKeyAccount(id string) string {
+	if id == "" {
+		return ""
+	}
+	return "collection-local:" + id
 }
 
-func (s *FileStore) readCollectionKey(dir string) ([]byte, error) {
-	key, err := os.ReadFile(collectionKeyPath(dir))
-	if err != nil {
-		return nil, err
-	}
-	if len(key) != secrets.KeySize {
-		return nil, fmt.Errorf("invalid collection key size")
-	}
-	return key, nil
+func (s *FileStore) getOrCreateCollectionKey(id, dir string) ([]byte, error) {
+	return secrets.GetOrCreateKey(collectionLocalKeyAccount(id), collectionKeyPath(dir))
+}
+
+func (s *FileStore) readCollectionKey(id, dir string) ([]byte, error) {
+	return secrets.ReadKey(collectionLocalKeyAccount(id), collectionKeyPath(dir))
+}
+
+func removeCollectionLocalKeyByDir(id, dir string) error {
+	return secrets.DeleteKey(collectionLocalKeyAccount(id), collectionKeyPath(dir))
 }
 
 func collectionKeyPath(dir string) string {
@@ -210,7 +206,7 @@ func getOrCreateCollectionLocalKey(id string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return secrets.GetOrCreateKeyAt(path)
+	return secrets.GetOrCreateKey(collectionLocalKeyAccount(id), path)
 }
 
 func readCollectionLocalKey(id string) ([]byte, error) {
@@ -218,14 +214,7 @@ func readCollectionLocalKey(id string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	key, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	if len(key) != secrets.KeySize {
-		return nil, fmt.Errorf("invalid collection key size")
-	}
-	return key, nil
+	return secrets.ReadKey(collectionLocalKeyAccount(id), path)
 }
 
 func removeCollectionLocalKey(id string) error {
@@ -233,10 +222,7 @@ func removeCollectionLocalKey(id string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	return nil
+	return secrets.DeleteKey(collectionLocalKeyAccount(id), path)
 }
 
 func encryptCollectionSecrets(collection *types.Collection, key []byte) error {

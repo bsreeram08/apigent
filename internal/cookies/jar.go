@@ -1,8 +1,8 @@
 package cookies
 
 import (
-	"github.com/bsreeram08/apigent/internal/brand"
-
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -10,10 +10,13 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/bsreeram08/apigent/internal/brand"
+	"github.com/bsreeram08/apigent/internal/secrets"
 	"github.com/bsreeram08/apigent/internal/storage/leveldbx"
 	"github.com/syndtr/goleveldb/leveldb"
 	"github.com/syndtr/goleveldb/leveldb/opt"
@@ -299,8 +302,22 @@ func (c *CookieJar) List() ([]*cookieJarEntry, error) {
 }
 
 type LMDBCookieDB struct {
-	db     *leveldb.DB
-	dbPath string
+	db         *leveldb.DB
+	dbPath     string
+	key        []byte
+	keyPath    string
+	keyAccount string
+}
+
+const defaultCookieKeyAccount = "cookie-key"
+
+func cookieKeyLocation(dbPath string, custom bool) (account, keyPath string) {
+	account = defaultCookieKeyAccount
+	if custom {
+		sum := sha256.Sum256([]byte(filepath.Clean(dbPath)))
+		account = defaultCookieKeyAccount + ":" + hex.EncodeToString(sum[:8])
+	}
+	return account, filepath.Join(filepath.Dir(dbPath), ".cookie-key")
 }
 
 func NewLMDBCookieDB() (*LMDBCookieDB, error) {
@@ -310,20 +327,34 @@ func NewLMDBCookieDB() (*LMDBCookieDB, error) {
 	}
 
 	dbDir := brand.DataDir(homeDir)
-	if err := os.MkdirAll(dbDir, 0755); err != nil {
+	if err := os.MkdirAll(dbDir, 0700); err != nil {
 		return nil, fmt.Errorf("failed to create db directory: %w", err)
 	}
 
 	dbPath := brand.CookieDBPath(dbDir)
+	custom := false
 	if envPath := brand.Getenv("COOKIE_DB_PATH"); envPath != "" {
 		dbPath = envPath
+		custom = true
 	}
+	keyAccount, keyPath := cookieKeyLocation(dbPath, custom)
 
-	return &LMDBCookieDB{dbPath: dbPath}, nil
+	return &LMDBCookieDB{
+		dbPath:     dbPath,
+		keyPath:    keyPath,
+		keyAccount: keyAccount,
+	}, nil
 }
 
 func (c *LMDBCookieDB) Open() error {
-	var err error
+	if c.keyPath == "" && c.dbPath != "" {
+		c.keyAccount, c.keyPath = cookieKeyLocation(c.dbPath, true)
+	}
+	key, err := secrets.GetOrCreateKey(c.keyAccount, c.keyPath)
+	if err != nil {
+		return fmt.Errorf("failed to load cookie encryption key: %w", err)
+	}
+	c.key = key
 	c.db, err = leveldbx.Open(c.dbPath, &opt.Options{
 		WriteBuffer: 4 * 1024 * 1024,
 	})
@@ -340,11 +371,19 @@ func (c *LMDBCookieDB) Close() error {
 func (c *LMDBCookieDB) SetCookies(cookies []*cookieJarEntry) error {
 	batch := new(leveldb.Batch)
 	for _, cookie := range cookies {
-		data, err := json.Marshal(cookie)
+		stored := *cookie
+		if len(c.key) == secrets.KeySize && stored.Value != "" {
+			encrypted, err := secrets.Encrypt(c.key, stored.Value)
+			if err != nil {
+				return fmt.Errorf("failed to encrypt cookie %q: %w", stored.Name, err)
+			}
+			stored.Value = encrypted
+		}
+		data, err := json.Marshal(&stored)
 		if err != nil {
 			return fmt.Errorf("failed to marshal cookie: %w", err)
 		}
-		key := fmt.Sprintf("%s%s:%s:%s", cookieKeyPrefix, cookie.Domain, cookie.Path, cookie.Name)
+		key := fmt.Sprintf("%s%s:%s:%s", cookieKeyPrefix, stored.Domain, stored.Path, stored.Name)
 		batch.Put([]byte(key), data)
 	}
 	return c.db.Write(batch, &opt.WriteOptions{Sync: true})
@@ -367,6 +406,13 @@ func (c *LMDBCookieDB) GetAllCookiesWithPrefix(prefix string) ([]*cookieJarEntry
 		var entry cookieJarEntry
 		if err := json.Unmarshal(iter.Value(), &entry); err != nil {
 			continue
+		}
+		if strings.HasPrefix(entry.Value, secrets.EncryptedPrefix) && len(c.key) == secrets.KeySize {
+			decrypted, err := secrets.Decrypt(c.key, entry.Value)
+			if err != nil {
+				return nil, fmt.Errorf("failed to decrypt cookie %q: %w", entry.Name, err)
+			}
+			entry.Value = decrypted
 		}
 		result = append(result, &entry)
 	}

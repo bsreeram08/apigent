@@ -10,19 +10,28 @@ import (
 	"github.com/bsreeram08/apigent/internal/secrets"
 )
 
-const keyPathDefault = "~/.local/share/apigent/.secret-key"
+const (
+	keyPathDefault    = "~/.local/share/apigent/.secret-key"
+	machineKeyAccount = "env-machine-key"
+)
 
 var (
-	globalKey     []byte
-	globalKeyOnce sync.Once
-	globalKeyErr  error
+	globalKeyMu sync.Mutex
+	globalKey   []byte
 )
 
 func GetOrCreateMachineKey() ([]byte, error) {
-	globalKeyOnce.Do(func() {
-		globalKey, globalKeyErr = getOrCreateMachineKeyAt(getDefaultKeyPath())
-	})
-	return globalKey, globalKeyErr
+	globalKeyMu.Lock()
+	defer globalKeyMu.Unlock()
+	if len(globalKey) == secrets.KeySize {
+		return globalKey, nil
+	}
+	key, err := secrets.GetOrCreateKey(machineKeyAccount, getDefaultKeyPath())
+	if err != nil {
+		return nil, err
+	}
+	globalKey = key
+	return globalKey, nil
 }
 
 func getDefaultKeyPath() string {

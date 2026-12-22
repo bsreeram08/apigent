@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/bsreeram08/apigent/internal/env"
 	"github.com/bsreeram08/apigent/internal/project"
+	"github.com/bsreeram08/apigent/internal/secrets"
 	"github.com/bsreeram08/apigent/internal/storage"
 	"github.com/bsreeram08/apigent/internal/storage/memstore"
 	"github.com/bsreeram08/apigent/pkg/types"
@@ -166,7 +168,36 @@ func TestCollectionMigrateCommandExportsDBCollectionToFiles(t *testing.T) {
 	}
 }
 
+type cmdMemoryKeyring struct {
+	values map[string]string
+}
+
+func (k *cmdMemoryKeyring) Get(service, user string) (string, error) {
+	v, ok := k.values[service+"\x00"+user]
+	if !ok {
+		return "", secrets.ErrKeyringNotFound
+	}
+	return v, nil
+}
+
+func (k *cmdMemoryKeyring) Set(service, user, password string) error {
+	k.values[service+"\x00"+user] = password
+	return nil
+}
+
+func (k *cmdMemoryKeyring) Delete(service, user string) error {
+	delete(k.values, service+"\x00"+user)
+	return nil
+}
+
+type cmdFailingKeyring struct{ err error }
+
+func (k cmdFailingKeyring) Get(service, user string) (string, error) { return "", k.err }
+func (k cmdFailingKeyring) Set(service, user, password string) error { return k.err }
+func (k cmdFailingKeyring) Delete(service, user string) error        { return k.err }
+
 func TestCollectionMigrateCommandCanPassphraseProtectFiles(t *testing.T) {
+	t.Cleanup(secrets.UseKeyring(&cmdMemoryKeyring{values: make(map[string]string)}))
 	base := storage.NewLMDBWithPath(filepath.Join(t.TempDir(), "gurl.db"))
 	if err := base.Open(); err != nil {
 		t.Fatalf("failed to open db: %v", err)
@@ -535,8 +566,11 @@ QUOTED="hello world"
 	if collection.Variables["QUOTED"] != "hello world" {
 		t.Fatalf("quoted value was not imported: %+v", collection.Variables)
 	}
-	if collection.IsSecret("TOKEN") {
-		t.Fatal("dotenv import should create plain collection variables")
+	if !collection.IsSecret("TOKEN") {
+		t.Fatal("dotenv import should auto-mark sensitively named variable TOKEN as secret")
+	}
+	if collection.IsSecret("BASE_URL") || collection.IsSecret("QUOTED") {
+		t.Fatal("dotenv import should keep non-sensitive variables plain")
 	}
 }
 
@@ -577,8 +611,11 @@ func TestCollectionImportDotenvUpdatesExistingCollection(t *testing.T) {
 	if loaded.Variables["API_KEY"] != "plain-token" {
 		t.Fatalf("API_KEY was not updated: %+v", loaded.Variables)
 	}
-	if loaded.IsSecret("API_KEY") {
-		t.Fatal("dotenv import should store imported values as plain variables")
+	if !loaded.IsSecret("API_KEY") {
+		t.Fatal("dotenv import should keep/mark API_KEY as secret")
+	}
+	if loaded.IsSecret("BASE_URL") || loaded.IsSecret("TIMEOUT") {
+		t.Fatal("dotenv import should keep non-sensitive variables plain")
 	}
 }
 
@@ -602,6 +639,7 @@ func TestCollectionImportDotenvRequiresCollectionName(t *testing.T) {
 }
 
 func TestCollectionImportForceReplacesLockedCollection(t *testing.T) {
+	t.Cleanup(secrets.UseKeyring(cmdFailingKeyring{err: errors.New("secret service unavailable")}))
 	sourceBase := storage.NewLMDBWithPath(filepath.Join(t.TempDir(), "source.db"))
 	if err := sourceBase.Open(); err != nil {
 		t.Fatalf("failed to open source db: %v", err)

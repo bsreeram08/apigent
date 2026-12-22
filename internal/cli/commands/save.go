@@ -296,22 +296,25 @@ func saveRequestWithCollectionGuard(c *cli.Command, db storage.DB, req *types.Sa
 	if req != nil {
 		applyRecordFlags(c, req)
 	}
-	if req == nil || strings.TrimSpace(req.Collection) == "" {
-		return db.SaveRequest(req)
+	var err error
+	switch {
+	case req == nil || strings.TrimSpace(req.Collection) == "":
+		err = db.SaveRequest(req)
+	default:
+		if _, lookupErr := db.GetCollectionByName(req.Collection); lookupErr == nil || storage.IsCollectionLocked(lookupErr) {
+			err = db.SaveRequest(req)
+		} else if !storage.IsCollectionNotFound(lookupErr) {
+			return lookupErr
+		} else if confirmErr := confirmCreateCollection(c, db, req.Collection); confirmErr != nil {
+			return confirmErr
+		} else {
+			err = db.SaveRequest(req)
+		}
 	}
-
-	if _, err := db.GetCollectionByName(req.Collection); err == nil {
-		return db.SaveRequest(req)
-	} else if storage.IsCollectionLocked(err) {
-		return db.SaveRequest(req)
-	} else if !storage.IsCollectionNotFound(err) {
-		return err
+	if err == nil && req != nil {
+		warnLiteralSecrets([]*types.SavedRequest{req})
 	}
-
-	if err := confirmCreateCollection(c, db, req.Collection); err != nil {
-		return err
-	}
-	return db.SaveRequest(req)
+	return err
 }
 
 func confirmCreateCollection(c *cli.Command, store storage.CollectionStore, name string) error {

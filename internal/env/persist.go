@@ -3,6 +3,7 @@ package env
 import (
 	"fmt"
 
+	"github.com/bsreeram08/apigent/internal/redact"
 	"github.com/bsreeram08/apigent/internal/secrets"
 )
 
@@ -66,6 +67,10 @@ func PersistVariables(store Store, envName string, vars map[string]string) (map[
 		clone.SecretKeys = make(map[string]bool)
 	}
 	for key, value := range persisted {
+		if clone.IsSecret(key) || redact.SensitiveName(key) {
+			clone.SetSecretVariable(key, value)
+			continue
+		}
 		clone.SetVariable(key, value)
 	}
 

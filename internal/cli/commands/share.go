@@ -208,13 +208,38 @@ func collectionForShare(source *types.Collection, withSecrets bool) (*types.Coll
 func literalSecretWarnings(requests []*types.SavedRequest) []string {
 	var out []string
 	for _, req := range requests {
+		if req == nil {
+			continue
+		}
 		for _, h := range req.Headers {
 			if redact.SensitiveName(h.Key) && redact.Literal(h.Value) {
-				out = append(out, fmt.Sprintf("%s: header %s holds a literal value and will be shared as-is", req.Name, h.Key))
+				out = append(out, fmt.Sprintf("%s: header %s holds a literal value (prefer {{VAR}})", req.Name, h.Key))
+			}
+		}
+		if req.AuthConfig != nil {
+			for k, v := range req.AuthConfig.Params {
+				lower := strings.ToLower(k)
+				if (redact.SensitiveName(k) || lower == "value" || lower == "auth_code") && redact.Literal(v) {
+					out = append(out, fmt.Sprintf("%s: auth param %s holds a literal value (prefer {{VAR}})", req.Name, k))
+				}
+			}
+		}
+		if _, query, ok := strings.Cut(req.URL, "?"); ok {
+			for _, param := range strings.Split(query, "&") {
+				name, value, hasValue := strings.Cut(param, "=")
+				if hasValue && redact.SensitiveName(name) && redact.Literal(value) {
+					out = append(out, fmt.Sprintf("%s: query param %s holds a literal value (prefer {{VAR}})", req.Name, name))
+				}
 			}
 		}
 	}
 	return out
+}
+
+func warnLiteralSecrets(requests []*types.SavedRequest) {
+	for _, w := range literalSecretWarnings(requests) {
+		fmt.Fprintf(os.Stderr, "warning: %s\n", w)
+	}
 }
 
 // ReceiveCommand creates the receive command

@@ -501,6 +501,10 @@ func EnvCommand(db env.Store) *cli.Command {
 					}
 
 					for k, v := range vars {
+						if envObj.IsSecret(k) || redact.SensitiveName(k) {
+							envObj.SetSecretVariable(k, v)
+							continue
+						}
 						envObj.SetVariable(k, v)
 					}
 
