@@ -86,6 +86,7 @@ func ExportCommand(db storage.DB) *cli.Command {
 				if err != nil {
 					return err
 				}
+				warnLiteralSecrets(requests)
 				return writeExportOutput(c.String("output"), data, len(requests))
 			} else if c.Bool("all") {
 				requests, err = db.ListRequests(&storage.ListOptions{})
@@ -110,6 +111,7 @@ func ExportCommand(db storage.DB) *cli.Command {
 			if err != nil {
 				return fmt.Errorf("failed to marshal export: %w", err)
 			}
+			warnLiteralSecrets(requests)
 			return writeExportOutput(c.String("output"), data, len(requests))
 		},
 	}
@@ -142,7 +144,7 @@ func writeExportOutput(outputPath string, data []byte, requestCount int) error {
 		if err := validateOutputPath(outputPath); err != nil {
 			return fmt.Errorf("invalid output path: %w", err)
 		}
-		if err := os.WriteFile(outputPath, data, 0644); err != nil {
+		if err := os.WriteFile(outputPath, data, 0600); err != nil {
 			return fmt.Errorf("failed to write output file: %w", err)
 		}
 		fmt.Printf("✓ Exported %d request(s) to %s\n", requestCount, outputPath)

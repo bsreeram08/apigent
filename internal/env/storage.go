@@ -114,33 +114,43 @@ func (s *EnvStorage) SaveEnv(env *Environment) error {
 		env.ID = uuid.New().String()
 	}
 
-	key, err := GetOrCreateMachineKey()
-	if err != nil {
-		return fmt.Errorf("failed to get encryption key: %w", err)
-	}
+	stored := cloneEnvironment(env)
+	if envHasSecrets(stored) {
+		key, err := GetOrCreateMachineKey()
+		if err != nil {
+			return fmt.Errorf("failed to get encryption key: %w", err)
+		}
 
-	for k, isSecret := range env.SecretKeys {
-		if isSecret {
-			encrypted, encErr := secrets.Encrypt(key, env.Variables[k])
+		for k, isSecret := range stored.SecretKeys {
+			if !isSecret {
+				continue
+			}
+			val := stored.Variables[k]
+			if secrets.IsEncryptedValue(val) {
+				if _, decErr := secrets.Decrypt(key, val); decErr == nil {
+					continue
+				}
+			}
+			encrypted, encErr := secrets.Encrypt(key, val)
 			if encErr != nil {
 				return fmt.Errorf("failed to encrypt secret %s: %w", k, encErr)
 			}
-			env.Variables[k] = encrypted
+			stored.Variables[k] = encrypted
 		}
 	}
 
-	data, err := json.Marshal(env)
+	data, err := json.Marshal(stored)
 	if err != nil {
 		return fmt.Errorf("failed to marshal environment: %w", err)
 	}
 
-	dbKey := fmt.Sprintf("env:%s", env.ID)
+	dbKey := fmt.Sprintf("env:%s", stored.ID)
 	if err := db.DB.Put([]byte(dbKey), data, nil); err != nil {
 		return fmt.Errorf("failed to save environment: %w", err)
 	}
 
-	nameKey := fmt.Sprintf("idx:env:name:%s", env.Name)
-	if err := db.DB.Put([]byte(nameKey), []byte(env.ID), nil); err != nil {
+	nameKey := fmt.Sprintf("idx:env:name:%s", stored.Name)
+	if err := db.DB.Put([]byte(nameKey), []byte(stored.ID), nil); err != nil {
 		return fmt.Errorf("failed to update env name index: %w", err)
 	}
 

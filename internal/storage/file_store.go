@@ -68,7 +68,7 @@ func (s *FileStore) SaveCollectionPassphrase(collection *types.Collection, passp
 		return err
 	}
 	if collectionHasSecrets(stored) {
-		if err := os.Remove(collectionKeyPath(dir)); err != nil && !os.IsNotExist(err) {
+		if err := removeCollectionLocalKeyByDir(collection.ID, dir); err != nil {
 			return fmt.Errorf("failed to remove local collection key: %w", err)
 		}
 	}
@@ -224,6 +224,7 @@ func (s *FileStore) DeleteCollection(id string) error {
 	if err := os.RemoveAll(dir); err != nil {
 		return fmt.Errorf("failed to delete collection: %w", err)
 	}
+	_ = removeCollectionLocalKeyByDir(id, dir)
 	return nil
 }
 

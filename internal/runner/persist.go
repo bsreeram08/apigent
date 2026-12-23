@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/bsreeram08/apigent/internal/env"
+	"github.com/bsreeram08/apigent/internal/redact"
 	"github.com/bsreeram08/apigent/internal/resolve"
 	"github.com/bsreeram08/apigent/internal/secrets"
 	"github.com/bsreeram08/apigent/internal/storage"
@@ -107,7 +108,7 @@ func PersistDirtyVariablesWithCollectionTargets(envStorage env.Store, collection
 				collection.SecretKeys = make(map[string]bool)
 			}
 			for key, value := range varsForCollection {
-				if collection.IsSecret(key) {
+				if collection.IsSecret(key) || redact.SensitiveName(key) {
 					collection.SetSecretVariable(key, value)
 					continue
 				}

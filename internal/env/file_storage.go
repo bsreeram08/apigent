@@ -298,7 +298,13 @@ func envForFileStorage(source *Environment) (*Environment, error) {
 		if !isSecret {
 			continue
 		}
-		encrypted, err := secrets.Encrypt(key, stored.Variables[name])
+		val := stored.Variables[name]
+		if secrets.IsEncryptedValue(val) {
+			if _, decErr := secrets.Decrypt(key, val); decErr == nil {
+				continue
+			}
+		}
+		encrypted, err := secrets.Encrypt(key, val)
 		if err != nil {
 			return nil, fmt.Errorf("failed to encrypt secret %s: %w", name, err)
 		}

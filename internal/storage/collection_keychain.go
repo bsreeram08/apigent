@@ -9,12 +9,11 @@ import (
 
 	"github.com/bsreeram08/apigent/internal/secrets"
 	"github.com/bsreeram08/apigent/pkg/types"
-	"github.com/zalando/go-keyring"
 )
 
 // The keychain service predates the apigent rename and is frozen, so
 // passphrases cached by gurl are still found.
-const collectionPassphraseKeyringService = "gurl"
+const collectionPassphraseKeyringService = secrets.KeyringService
 
 var errCachedCollectionKeyNotFound = errors.New("cached collection key not found")
 
@@ -27,23 +26,19 @@ type collectionKeyring interface {
 type osCollectionKeyring struct{}
 
 func (osCollectionKeyring) Get(service, user string) (string, error) {
-	value, err := keyring.Get(service, user)
-	if errors.Is(err, keyring.ErrNotFound) {
+	value, err := secrets.KeyringGet(user)
+	if errors.Is(err, secrets.ErrKeyringNotFound) {
 		return "", errCachedCollectionKeyNotFound
 	}
 	return value, err
 }
 
 func (osCollectionKeyring) Set(service, user, password string) error {
-	return keyring.Set(service, user, password)
+	return secrets.KeyringSet(user, password)
 }
 
 func (osCollectionKeyring) Delete(service, user string) error {
-	err := keyring.Delete(service, user)
-	if errors.Is(err, keyring.ErrNotFound) {
-		return nil
-	}
-	return err
+	return secrets.KeyringDelete(user)
 }
 
 var collectionPassphraseKeyring collectionKeyring = osCollectionKeyring{}

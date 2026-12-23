@@ -65,8 +65,11 @@ func TestPersistVariablesClonesEnvBeforeSavingDirtyVars(t *testing.T) {
 	if !store.saved.IsSecret("API_KEY") {
 		t.Fatal("expected existing secret metadata to be preserved")
 	}
-	if store.saved.IsSecret("orderId") || store.saved.IsSecret("token") {
-		t.Fatalf("expected new dirty vars to be regular variables, got secret keys %+v", store.saved.SecretKeys)
+	if !store.saved.IsSecret("token") {
+		t.Fatalf("expected sensitively named var 'token' to be marked secret, got secret keys %+v", store.saved.SecretKeys)
+	}
+	if store.saved.IsSecret("orderId") {
+		t.Fatalf("expected non-sensitive var 'orderId' to remain plain, got secret keys %+v", store.saved.SecretKeys)
 	}
 	if persisted["orderId"] != "ord_123" || persisted["token"] != "tok_456" {
 		t.Fatalf("expected returned persisted vars to match dirty vars, got %+v", persisted)
@@ -332,6 +335,74 @@ func TestSecretEncryptionRoundTrip(t *testing.T) {
 
 	if retrieved.Variables["BASE_URL"] != "https://api.example.com" {
 		t.Errorf("BASE_URL should NOT be decrypted, got %q", retrieved.Variables["BASE_URL"])
+	}
+}
+
+func TestEnvStorageSaveDoesNotMutateOrDoubleEncrypt(t *testing.T) {
+	db := storage.NewLMDBWithPath(filepath.Join(t.TempDir(), "test_no_double_enc.db"))
+	if err := db.Open(); err != nil {
+		t.Fatalf("failed to open DB: %v", err)
+	}
+	defer db.Close()
+
+	envStore := NewEnvStorage(db)
+	e := &Environment{
+		ID:         "env-double",
+		Name:       "Double",
+		Variables:  map[string]string{"API_KEY": "sk-test-123"},
+		SecretKeys: map[string]bool{"API_KEY": true},
+	}
+
+	if err := envStore.SaveEnv(e); err != nil {
+		t.Fatalf("first SaveEnv failed: %v", err)
+	}
+	if e.Variables["API_KEY"] != "sk-test-123" {
+		t.Fatalf("SaveEnv mutated caller secret value to %q", e.Variables["API_KEY"])
+	}
+
+	// Saving again (and saving a raw encrypted value) must not double-encrypt.
+	if err := envStore.SaveEnv(e); err != nil {
+		t.Fatalf("second SaveEnv failed: %v", err)
+	}
+	raw, err := db.DB.Get([]byte("env:env-double"), nil)
+	if err != nil {
+		t.Fatalf("raw get failed: %v", err)
+	}
+	if string(raw) == "" || len(raw) == 0 {
+		t.Fatal("expected non-empty raw env")
+	}
+	got, err := envStore.GetEnv("env-double")
+	if err != nil {
+		t.Fatalf("GetEnv failed: %v", err)
+	}
+	if got.Variables["API_KEY"] != "sk-test-123" {
+		t.Fatalf("expected decrypted secret %q, got %q", "sk-test-123", got.Variables["API_KEY"])
+	}
+
+	// Verify already-encrypted values passed directly to SaveEnv are not double-encrypted.
+	key, err := GetOrCreateMachineKey()
+	if err != nil {
+		t.Fatalf("GetOrCreateMachineKey failed: %v", err)
+	}
+	alreadyEnc, err := secrets.Encrypt(key, "sk-test-456")
+	if err != nil {
+		t.Fatalf("Encrypt failed: %v", err)
+	}
+	e2 := &Environment{
+		ID:         "env-preenc",
+		Name:       "PreEnc",
+		Variables:  map[string]string{"API_KEY": alreadyEnc},
+		SecretKeys: map[string]bool{"API_KEY": true},
+	}
+	if err := envStore.SaveEnv(e2); err != nil {
+		t.Fatalf("SaveEnv pre-encrypted failed: %v", err)
+	}
+	got2, err := envStore.GetEnv("env-preenc")
+	if err != nil {
+		t.Fatalf("GetEnv pre-encrypted failed: %v", err)
+	}
+	if got2.Variables["API_KEY"] != "sk-test-456" {
+		t.Fatalf("expected pre-encrypted secret %q, got %q", "sk-test-456", got2.Variables["API_KEY"])
 	}
 }
 

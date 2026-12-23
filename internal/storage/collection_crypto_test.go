@@ -71,7 +71,42 @@ func withFailingSetCollectionKeyring(t *testing.T, err error) {
 	})
 }
 
+type secretsMemoryKeyring struct {
+	values map[string]string
+}
+
+func (k *secretsMemoryKeyring) Get(service, user string) (string, error) {
+	value, ok := k.values[service+"\x00"+user]
+	if !ok {
+		return "", secrets.ErrKeyringNotFound
+	}
+	return value, nil
+}
+
+func (k *secretsMemoryKeyring) Set(service, user, password string) error {
+	k.values[service+"\x00"+user] = password
+	return nil
+}
+
+func (k *secretsMemoryKeyring) Delete(service, user string) error {
+	delete(k.values, service+"\x00"+user)
+	return nil
+}
+
+func withMemorySecretsKeyring(t *testing.T) *secretsMemoryKeyring {
+	t.Helper()
+	kr := &secretsMemoryKeyring{values: make(map[string]string)}
+	t.Cleanup(secrets.UseKeyring(kr))
+	return kr
+}
+
+func withFailingSecretsKeyring(t *testing.T, err error) {
+	t.Helper()
+	t.Cleanup(secrets.UseKeyring(failingSetCollectionKeyring{err: err}))
+}
+
 func TestFileStoreEncryptsCollectionSecretsAtRest(t *testing.T) {
+	withFailingSecretsKeyring(t, errors.New("secret service unavailable"))
 	proj, err := project.Init(t.TempDir())
 	if err != nil {
 		t.Fatalf("Init failed: %v", err)
@@ -158,6 +193,7 @@ func TestParseCollectionDirectoryDecryptsPassphraseSecrets(t *testing.T) {
 }
 
 func TestParseCollectionDirectoryRequiresLocalKey(t *testing.T) {
+	withFailingSecretsKeyring(t, errors.New("secret service unavailable"))
 	proj, err := project.Init(t.TempDir())
 	if err != nil {
 		t.Fatalf("Init failed: %v", err)
@@ -513,7 +549,7 @@ func TestFileStoreSavesUnlockedPassphraseCollectionWithCachedKey(t *testing.T) {
 	}
 }
 
-func TestFileStoreUnlockFallsBackToLocalKeyWhenKeychainUnavailable(t *testing.T) {
+func TestFileStoreUnlockFailsClosedWhenKeychainUnavailable(t *testing.T) {
 	withFailingSetCollectionKeyring(t, errors.New("secret service unavailable"))
 
 	proj, err := project.Init(t.TempDir())
@@ -544,36 +580,62 @@ func TestFileStoreUnlockFallsBackToLocalKeyWhenKeychainUnavailable(t *testing.T)
 		t.Fatalf("failed to write collection file: %v", err)
 	}
 
-	if err := store.UnlockCollection("shared", "team-pass"); err != nil {
-		t.Fatalf("UnlockCollection should fall back to local key: %v", err)
+	if err := store.UnlockCollection("shared", "team-pass"); err == nil {
+		t.Fatal("UnlockCollection should fail closed when OS keychain is unavailable")
 	}
-	if _, err := os.Stat(filepath.Join(collectionPath, collectionKeyFileName)); err != nil {
-		t.Fatalf("expected local key fallback after keychain failure: %v", err)
+	if _, err := os.Stat(filepath.Join(collectionPath, collectionKeyFileName)); !os.IsNotExist(err) {
+		t.Fatalf("failed unlock must not write local collection.key, got %v", err)
 	}
-	unlocked, err := store.GetCollectionByName("shared")
-	if err != nil {
-		t.Fatalf("GetCollectionByName after fallback unlock failed: %v", err)
-	}
-	if unlocked.Variables["TOKEN"] != "shared-secret" {
-		t.Fatalf("expected decrypted fallback secret, got %q", unlocked.Variables["TOKEN"])
+	if _, err := store.GetCollectionByName("shared"); !IsCollectionLocked(err) {
+		t.Fatalf("expected collection to remain locked, got %v", err)
 	}
 	rawData, err := os.ReadFile(filepath.Join(collectionPath, collectionFileName))
 	if err != nil {
-		t.Fatalf("failed to read fallback collection file: %v", err)
+		t.Fatalf("failed to read collection file: %v", err)
 	}
 	if strings.Contains(string(rawData), "shared-secret") {
-		t.Fatal("fallback collection should remain encrypted at rest")
+		t.Fatal("collection must remain encrypted at rest")
 	}
 	var rawCollection types.Collection
 	if err := json.Unmarshal(rawData, &rawCollection); err != nil {
-		t.Fatalf("failed to unmarshal fallback collection: %v", err)
+		t.Fatalf("failed to unmarshal collection: %v", err)
 	}
-	if rawCollection.Encryption == nil || rawCollection.Encryption.Mode != CollectionEncryptionModeLocal {
-		t.Fatalf("expected local encryption metadata after fallback, got %+v", rawCollection.Encryption)
+	if rawCollection.Encryption == nil || rawCollection.Encryption.Mode != CollectionEncryptionModePassphrase {
+		t.Fatalf("expected passphrase encryption metadata to stay intact, got %+v", rawCollection.Encryption)
+	}
+}
+
+func TestFileStoreLocalKeyUsesKeychainWithoutDiskFile(t *testing.T) {
+	withMemorySecretsKeyring(t)
+	proj, err := project.Init(t.TempDir())
+	if err != nil {
+		t.Fatalf("Init failed: %v", err)
+	}
+	store := NewFileStore(proj)
+
+	collection := types.NewCollection("payments")
+	collection.SetSecretVariable("API_KEY", "secret-token")
+	if err := store.SaveCollection(collection); err != nil {
+		t.Fatalf("SaveCollection failed: %v", err)
+	}
+	collectionPath, err := store.CollectionPath("payments")
+	if err != nil {
+		t.Fatalf("CollectionPath failed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(collectionPath, collectionKeyFileName)); !os.IsNotExist(err) {
+		t.Fatalf("expected no disk collection.key when OS keychain is available, got %v", err)
+	}
+	loaded, err := store.GetCollectionByName("payments")
+	if err != nil {
+		t.Fatalf("GetCollectionByName failed: %v", err)
+	}
+	if loaded.Variables["API_KEY"] != "secret-token" {
+		t.Fatalf("expected decrypted secret, got %q", loaded.Variables["API_KEY"])
 	}
 }
 
 func TestFileStoreMissingLocalCollectionKeyFailsLocked(t *testing.T) {
+	withFailingSecretsKeyring(t, errors.New("secret service unavailable"))
 	proj, err := project.Init(t.TempDir())
 	if err != nil {
 		t.Fatalf("Init failed: %v", err)
@@ -614,6 +676,7 @@ func TestFileStoreMissingLocalCollectionKeyFailsLocked(t *testing.T) {
 }
 
 func TestProjectDBDoesNotFallbackToDBForLockedCollection(t *testing.T) {
+	withFailingSecretsKeyring(t, errors.New("secret service unavailable"))
 	base := NewLMDBWithPath(filepath.Join(t.TempDir(), "gurl.db"))
 	if err := base.Open(); err != nil {
 		t.Fatalf("failed to open db: %v", err)

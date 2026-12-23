@@ -41,6 +41,14 @@ func TestExportTimestamp(t *testing.T) {
 		t.Fatalf("ExportCommand.Run() error = %v", err)
 	}
 
+	info, err := os.Stat(tmpFile)
+	if err != nil {
+		t.Fatalf("failed to stat temp file: %v", err)
+	}
+	if info.Mode().Perm() != 0600 {
+		t.Fatalf("expected export file mode 0600, got %o", info.Mode().Perm())
+	}
+
 	data, err := os.ReadFile(tmpFile)
 	if err != nil {
 		t.Fatalf("failed to read temp file: %v", err)
@@ -153,5 +161,52 @@ func TestExportCollectionRequiresPassphraseForSecrets(t *testing.T) {
 	err := cmd.Run(context.Background(), []string{"export", "--collection", "payments"})
 	if err == nil || !strings.Contains(err.Error(), "passphrase is required") {
 		t.Fatalf("expected passphrase error, got %v", err)
+	}
+}
+
+func TestLiteralSecretWarnings(t *testing.T) {
+	reqs := []*types.SavedRequest{
+		{
+			Name: "literal",
+			URL:  "https://api.example.com/items?api_key=sk-test-123&page=1",
+			Headers: []types.Header{
+				{Key: "Authorization", Value: "Bearer sk-test-hdr"},
+				{Key: "X-Safe", Value: "ok"},
+			},
+			AuthConfig: &types.AuthConfig{
+				Type: "apikey",
+				Params: map[string]string{
+					"value":  "sk-test-auth",
+					"header": "X-API-Key",
+				},
+			},
+		},
+		{
+			Name: "templated",
+			URL:  "https://api.example.com/items?api_key={{API_KEY}}",
+			Headers: []types.Header{
+				{Key: "Authorization", Value: "Bearer {{TOKEN}}"},
+			},
+			AuthConfig: &types.AuthConfig{
+				Type:   "bearer",
+				Params: map[string]string{"token": "{{TOKEN}}"},
+			},
+		},
+	}
+
+	warnings := literalSecretWarnings(reqs)
+	joined := strings.Join(warnings, "\n")
+	if len(warnings) != 3 {
+		t.Fatalf("expected 3 warnings, got %d:\n%s", len(warnings), joined)
+	}
+	for _, secret := range []string{"sk-test-123", "sk-test-hdr", "sk-test-auth"} {
+		if strings.Contains(joined, secret) {
+			t.Fatalf("warning leaked secret value %q:\n%s", secret, joined)
+		}
+	}
+	for _, want := range []string{"header Authorization", "auth param value", "query param api_key"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("expected warning containing %q, got:\n%s", want, joined)
+		}
 	}
 }

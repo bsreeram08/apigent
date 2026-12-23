@@ -1,5 +1,20 @@
 # Changelog
 
+## [Unreleased]
+
+### Security
+
+- Local encryption keys (environment machine key, DB and project file-backed collection keys, and cookie DB key) are now stored in the OS keychain under the existing `gurl` service, falling back to `0600` key files on disk only when the keychain is unavailable (e.g. headless Linux/CI). Existing disk keys are migrated into the keychain and removed once verified.
+- `collection unlock` now fails closed when the OS keychain is unavailable instead of silently rewriting a passphrase-protected collection to a local `collection.key` file.
+- Cookies are encrypted at rest with AES-256-GCM (`gurlenc:v1:`) in the cookie database. Existing plaintext cookies (including base64 values) remain readable.
+- `env import --file`, `collection import --file`, and `--persist` (for both environments and collections) now automatically mark sensitively named variables (matching `internal/redact.SensitiveName`) as secret so they are encrypted at rest.
+- `export` and `collection export` now write output files with mode `0600` instead of `0644`.
+- `save`, `export`, `collection export`, and `share` warn on stderr when requests contain literal secrets in headers, auth params, or query parameters (without printing the secret values).
+
+### Fixed
+
+- `EnvStorage.SaveEnv` no longer mutates the caller's environment struct in place and no longer double-encrypts already-encrypted secret values (fixed in `envForFileStorage` as well).
+
 ## [v0.9.8] - 2026-12-18
 
 ### Added

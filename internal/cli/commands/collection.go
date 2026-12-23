@@ -582,12 +582,14 @@ func collectionExportCommand(db storage.DB) *cli.Command {
 				if err := validateOutputPath(outputPath); err != nil {
 					return fmt.Errorf("invalid output path: %w", err)
 				}
-				if err := os.WriteFile(outputPath, data, 0644); err != nil {
+				if err := os.WriteFile(outputPath, data, 0600); err != nil {
 					return fmt.Errorf("failed to write output file: %w", err)
 				}
+				warnLiteralSecrets(requests)
 				fmt.Printf("✓ Exported collection '%s' to %s (%d requests)\n", name, outputPath, len(requests))
 				return nil
 			}
+			warnLiteralSecrets(requests)
 			fmt.Println(string(data))
 			return nil
 		},
@@ -730,6 +732,10 @@ func importCollectionVariablesFromFile(db storage.DB, name, filePath string) err
 		return err
 	}
 	for key, value := range vars {
+		if collection.IsSecret(key) || redact.SensitiveName(key) {
+			collection.SetSecretVariable(key, value)
+			continue
+		}
 		collection.SetVariable(key, value)
 	}
 	if err := saveCollectionRecord(db, collection, false); err != nil {
