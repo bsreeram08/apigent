@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- A suspended apigent process no longer makes every other one fail with an unexplained lock error. Ctrl-Z during a database operation takes effect once the database is closed. If a process is stopped while it holds the lock anyway (`SIGSTOP`), the error names its PID and command and says how to resume or stop it. (#91)
+- Commands no longer keep the cookie store locked while they run, so a long request or an idle `shell` doesn't make other apigent commands wait.
+
 ## [v0.9.9] - 2026-12-23
 
 ### Security

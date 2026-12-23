@@ -11,9 +11,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/syndtr/goleveldb/leveldb"
-	"github.com/syndtr/goleveldb/leveldb/opt"
 )
 
 type mockCookieDB struct {
@@ -71,81 +68,9 @@ func (m *mockCookieDB) ClearAllCookies() error {
 	return nil
 }
 
-type leveldbCookieDB struct {
-	db     *leveldb.DB
-	dbPath string
-}
-
-func newLeveldbCookieDB(t *testing.T) *leveldbCookieDB {
+func newLeveldbCookieDB(t *testing.T) *LMDBCookieDB {
 	t.Helper()
-	tmpDir := t.TempDir()
-	dbPath := filepath.Join(tmpDir, "cookies.db")
-	db, err := leveldb.OpenFile(dbPath, &opt.Options{})
-	if err != nil {
-		t.Fatalf("failed to open leveldb: %v", err)
-	}
-	return &leveldbCookieDB{db: db, dbPath: dbPath}
-}
-
-func (d *leveldbCookieDB) Open() error { return nil }
-func (d *leveldbCookieDB) Close() error {
-	if d.db != nil {
-		return d.db.Close()
-	}
-	return nil
-}
-func (d *leveldbCookieDB) SetCookies(cookies []*cookieJarEntry) error {
-	batch := new(leveldb.Batch)
-	for _, c := range cookies {
-		data, err := json.Marshal(c)
-		if err != nil {
-			return err
-		}
-		key := cookieKeyPrefix + c.Domain + ":" + c.Path + ":" + c.Name
-		batch.Put([]byte(key), data)
-	}
-	return d.db.Write(batch, nil)
-}
-func (d *leveldbCookieDB) GetAllCookies() ([]*cookieJarEntry, error) {
-	var result []*cookieJarEntry
-	iter := d.db.NewIterator(nil, nil)
-	defer iter.Release()
-	for iter.Next() {
-		key := string(iter.Key())
-		if len(key) < len(cookieKeyPrefix) || key[:len(cookieKeyPrefix)] != cookieKeyPrefix {
-			continue
-		}
-		var entry cookieJarEntry
-		if err := json.Unmarshal(iter.Value(), &entry); err != nil {
-			continue
-		}
-		result = append(result, &entry)
-	}
-	return result, nil
-}
-func (d *leveldbCookieDB) DeleteCookie(host, name string) error {
-	iter := d.db.NewIterator(nil, nil)
-	defer iter.Release()
-	for iter.Next() {
-		key := string(iter.Key())
-		var entry cookieJarEntry
-		if json.Unmarshal(iter.Value(), &entry) == nil && entry.Domain == host && entry.Name == name {
-			d.db.Delete([]byte(key), nil)
-		}
-	}
-	return nil
-}
-func (d *leveldbCookieDB) ClearAllCookies() error {
-	iter := d.db.NewIterator(nil, nil)
-	defer iter.Release()
-	batch := new(leveldb.Batch)
-	for iter.Next() {
-		key := string(iter.Key())
-		if len(key) >= len(cookieKeyPrefix) && key[:len(cookieKeyPrefix)] == cookieKeyPrefix {
-			batch.Delete(iter.Key())
-		}
-	}
-	return d.db.Write(batch, nil)
+	return &LMDBCookieDB{dbPath: filepath.Join(t.TempDir(), "cookies.db")}
 }
 
 func TestCookieJar_SavesCookiesFromResponse(t *testing.T) {
@@ -198,12 +123,7 @@ func TestCookieJar_PersistsAcrossSessions(t *testing.T) {
 	tmpDir := t.TempDir()
 	dbPath := filepath.Join(tmpDir, "cookies.db")
 
-	db1, err := leveldb.OpenFile(dbPath, &opt.Options{})
-	if err != nil {
-		t.Fatalf("failed to open leveldb: %v", err)
-	}
-
-	persistDB := &leveldbCookieDB{db: db1}
+	persistDB := &LMDBCookieDB{dbPath: dbPath}
 	jar1, err := NewCookieJar(persistDB)
 	if err != nil {
 		t.Fatalf("failed to create jar1: %v", err)
@@ -213,18 +133,12 @@ func TestCookieJar_PersistsAcrossSessions(t *testing.T) {
 	jar1.SetCookies(u, []*http.Cookie{
 		{Name: "persist", Value: "yes"},
 	})
-	db1.Close()
 
-	db2, err := leveldb.OpenFile(dbPath, &opt.Options{})
-	if err != nil {
-		t.Fatalf("failed to open leveldb: %v", err)
-	}
-	persistDB2 := &leveldbCookieDB{db: db2}
+	persistDB2 := &LMDBCookieDB{dbPath: dbPath}
 	jar2, err := NewCookieJar(persistDB2)
 	if err != nil {
 		t.Fatalf("failed to create jar2: %v", err)
 	}
-	defer db2.Close()
 
 	u2, _ := url.Parse("https://example.com/")
 	got := jar2.Cookies(u2)
@@ -361,7 +275,9 @@ func TestCookieJar_DeleteCookie(t *testing.T) {
 		{Name: "todelete", Value: "yes"},
 	})
 
-	db.DeleteCookie("example.com", "todelete")
+	if err := jar.DeleteCookie("example.com", "todelete"); err != nil {
+		t.Fatalf("DeleteCookie failed: %v", err)
+	}
 
 	cookies, err := jar.List()
 	if err != nil {
@@ -495,91 +411,6 @@ func urlMustParse(s string) *url.URL {
 	return u
 }
 
-func TestLMDBCookieDB_SetCookies(t *testing.T) {
-	db := newLeveldbCookieDB(t)
-	defer db.Close()
-
-	entries := []*cookieJarEntry{
-		{Name: "cookie1", Value: "val1", Domain: "example.com", Path: "/", Secure: false, HttpOnly: false},
-		{Name: "cookie2", Value: "val2", Domain: "example.com", Path: "/api", Secure: true, HttpOnly: true},
-	}
-
-	err := db.SetCookies(entries)
-	if err != nil {
-		t.Fatalf("SetCookies failed: %v", err)
-	}
-
-	saved, err := db.GetAllCookies()
-	if err != nil {
-		t.Fatalf("GetAllCookies failed: %v", err)
-	}
-	if len(saved) != 2 {
-		t.Errorf("expected 2 cookies, got %d", len(saved))
-	}
-}
-
-func TestLMDBCookieDB_GetAllCookies_EmptyDB(t *testing.T) {
-	db := newLeveldbCookieDB(t)
-	defer db.Close()
-
-	saved, err := db.GetAllCookies()
-	if err != nil {
-		t.Fatalf("GetAllCookies failed: %v", err)
-	}
-	if len(saved) != 0 {
-		t.Errorf("expected 0 cookies, got %d", len(saved))
-	}
-}
-
-func TestLMDBCookieDB_DeleteCookie(t *testing.T) {
-	db := newLeveldbCookieDB(t)
-
-	entries := []*cookieJarEntry{
-		{Name: "todelete", Value: "val", Domain: "example.com", Path: "/"},
-	}
-	db.SetCookies(entries)
-
-	err := db.DeleteCookie("example.com", "todelete")
-	if err != nil {
-		t.Fatalf("DeleteCookie failed: %v", err)
-	}
-
-	saved, err := db.GetAllCookies()
-	if err != nil {
-		t.Fatalf("GetAllCookies failed: %v", err)
-	}
-	if len(saved) != 0 {
-		t.Errorf("expected 0 cookies after delete, got %d", len(saved))
-	}
-
-	db.Close()
-}
-
-func TestLMDBCookieDB_ClearAllCookies(t *testing.T) {
-	db := newLeveldbCookieDB(t)
-
-	entries := []*cookieJarEntry{
-		{Name: "cookie1", Value: "val1", Domain: "example.com", Path: "/"},
-		{Name: "cookie2", Value: "val2", Domain: "other.com", Path: "/"},
-	}
-	db.SetCookies(entries)
-
-	err := db.ClearAllCookies()
-	if err != nil {
-		t.Fatalf("ClearAllCookies failed: %v", err)
-	}
-
-	saved, err := db.GetAllCookies()
-	if err != nil {
-		t.Fatalf("GetAllCookies failed: %v", err)
-	}
-	if len(saved) != 0 {
-		t.Errorf("expected 0 cookies after clear, got %d", len(saved))
-	}
-
-	db.Close()
-}
-
 func TestLMDBCookieDB_OpenClose(t *testing.T) {
 	tmpDir := t.TempDir()
 	dbPath := filepath.Join(tmpDir, "test_cookies.db")
@@ -697,11 +528,7 @@ func TestCookieJar_ClearAllPersists(t *testing.T) {
 	tmpDir := t.TempDir()
 	dbPath := filepath.Join(tmpDir, "clear_test.db")
 
-	db1, err := leveldb.OpenFile(dbPath, &opt.Options{})
-	if err != nil {
-		t.Fatalf("failed to open leveldb: %v", err)
-	}
-	persistDB := &leveldbCookieDB{db: db1}
+	persistDB := &LMDBCookieDB{dbPath: dbPath}
 
 	jar1, err := NewCookieJar(persistDB)
 	if err != nil {
@@ -713,19 +540,13 @@ func TestCookieJar_ClearAllPersists(t *testing.T) {
 	})
 
 	jar1.ClearAll()
-	db1.Close()
 
-	db2, err := leveldb.OpenFile(dbPath, &opt.Options{})
-	if err != nil {
-		t.Fatalf("failed to open leveldb: %v", err)
-	}
-	persistDB2 := &leveldbCookieDB{db: db2}
+	persistDB2 := &LMDBCookieDB{dbPath: dbPath}
 
 	jar2, err := NewCookieJar(persistDB2)
 	if err != nil {
 		t.Fatalf("failed to create jar2: %v", err)
 	}
-	defer db2.Close()
 
 	got := jar2.Cookies(urlMustParse("https://example.com/"))
 	if len(got) != 0 {
