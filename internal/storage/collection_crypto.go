@@ -50,7 +50,7 @@ func (s *FileStore) collectionForStorage(collection *types.Collection, dir strin
 	if collection.Encryption != nil && collection.Encryption.Mode == CollectionEncryptionModePassphrase {
 		return collectionForLocalKeyStorage(collection, nil)
 	}
-	key, err := s.getOrCreateCollectionKey(collection.ID, dir)
+	key, err := secrets.GetOrCreateKey(localKeyAccountPrefix, collectionKeyPath(dir))
 	if err != nil {
 		return nil, err
 	}
@@ -115,15 +115,13 @@ func (s *FileStore) decryptCollectionForUse(collection *types.Collection, dir st
 		return nil
 	}
 
-	key, err := s.readCollectionKey(collection.ID, dir)
+	key, err := secrets.ReadKey(collectionKeyPath(dir))
 	if err != nil {
-		if os.IsNotExist(err) {
-			return &CollectionLockedError{
-				Name: collection.Name,
-				Hint: "missing collection.key; restore the local key or re-import a passphrase-protected export",
-			}
+		hint := err.Error()
+		if errors.Is(err, os.ErrNotExist) {
+			hint = "missing collection.key; restore the local key or re-import a passphrase-protected export"
 		}
-		return err
+		return &CollectionLockedError{Name: collection.Name, Hint: hint}
 	}
 	return decryptCollectionSecrets(collection, key)
 }
@@ -167,24 +165,8 @@ func collectionLockedErrorForKeychain(collection *types.Collection, err error) *
 	}
 }
 
-func collectionLocalKeyAccount(id string) string {
-	if id == "" {
-		return ""
-	}
-	return "collection-local:" + id
-}
-
-func (s *FileStore) getOrCreateCollectionKey(id, dir string) ([]byte, error) {
-	return secrets.GetOrCreateKey(collectionLocalKeyAccount(id), collectionKeyPath(dir))
-}
-
-func (s *FileStore) readCollectionKey(id, dir string) ([]byte, error) {
-	return secrets.ReadKey(collectionLocalKeyAccount(id), collectionKeyPath(dir))
-}
-
-func removeCollectionLocalKeyByDir(id, dir string) error {
-	return secrets.DeleteKey(collectionLocalKeyAccount(id), collectionKeyPath(dir))
-}
+// localKeyAccountPrefix starts the keychain account of every collection key.
+const localKeyAccountPrefix = "collection-local"
 
 func collectionKeyPath(dir string) string {
 	return filepath.Join(dir, collectionKeyFileName)
@@ -206,7 +188,7 @@ func getOrCreateCollectionLocalKey(id string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return secrets.GetOrCreateKey(collectionLocalKeyAccount(id), path)
+	return secrets.GetOrCreateKey(localKeyAccountPrefix, path)
 }
 
 func readCollectionLocalKey(id string) ([]byte, error) {
@@ -214,7 +196,7 @@ func readCollectionLocalKey(id string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return secrets.ReadKey(collectionLocalKeyAccount(id), path)
+	return secrets.ReadKey(path)
 }
 
 func removeCollectionLocalKey(id string) error {
@@ -222,7 +204,7 @@ func removeCollectionLocalKey(id string) error {
 	if err != nil {
 		return err
 	}
-	return secrets.DeleteKey(collectionLocalKeyAccount(id), path)
+	return secrets.DeleteKey(path)
 }
 
 func encryptCollectionSecrets(collection *types.Collection, key []byte) error {

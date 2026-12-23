@@ -144,7 +144,7 @@ func writeExportOutput(outputPath string, data []byte, requestCount int) error {
 		if err := validateOutputPath(outputPath); err != nil {
 			return fmt.Errorf("invalid output path: %w", err)
 		}
-		if err := os.WriteFile(outputPath, data, 0600); err != nil {
+		if err := writePrivateFile(outputPath, data); err != nil {
 			return fmt.Errorf("failed to write output file: %w", err)
 		}
 		fmt.Printf("✓ Exported %d request(s) to %s\n", requestCount, outputPath)
@@ -152,6 +152,25 @@ func writeExportOutput(outputPath string, data []byte, requestCount int) error {
 	}
 	fmt.Println(string(data))
 	return nil
+}
+
+// writePrivateFile writes data to path as 0600, tightening the mode of a file
+// that already exists before anything is written to it.
+func writePrivateFile(path string, data []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if info, err := f.Stat(); err == nil && info.Mode().IsRegular() {
+		if err := f.Chmod(0600); err != nil {
+			return err
+		}
+	}
+	if _, err := f.Write(data); err != nil {
+		return err
+	}
+	return f.Close()
 }
 
 func validateOutputPath(outputPath string) error {

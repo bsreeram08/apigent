@@ -582,7 +582,7 @@ func collectionExportCommand(db storage.DB) *cli.Command {
 				if err := validateOutputPath(outputPath); err != nil {
 					return fmt.Errorf("invalid output path: %w", err)
 				}
-				if err := os.WriteFile(outputPath, data, 0600); err != nil {
+				if err := writePrivateFile(outputPath, data); err != nil {
 					return fmt.Errorf("failed to write output file: %w", err)
 				}
 				warnLiteralSecrets(requests)
