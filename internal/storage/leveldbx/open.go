@@ -8,6 +8,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/bsreeram08/apigent/internal/brand"
 	"github.com/syndtr/goleveldb/leveldb"
 	"github.com/syndtr/goleveldb/leveldb/opt"
 )
@@ -69,11 +70,11 @@ func lockedError(path string, err error) error {
 	h, ok := findHolder(path)
 	switch {
 	case !ok:
-		return fmt.Errorf("%s is in use by another apigent process (waited %s): %w", path, LockWait, err)
+		return fmt.Errorf("%s is in use by another %s process (waited %s): %w", path, brand.Name, LockWait, err)
 	case h.suspended:
-		return fmt.Errorf("%s is locked by a suspended apigent process (pid %d, %q). Resume it with `fg` in its terminal, or stop it with `kill -9 %d`: %w", path, h.pid, h.command, h.pid, err)
+		return fmt.Errorf("%s is locked by a suspended %s process (pid %d, %q). Resume it with `fg` in its terminal, or stop it with `kill -9 %d`: %w", path, brand.Name, h.pid, h.command, h.pid, err)
 	default:
-		return fmt.Errorf("%s is in use by another apigent process (pid %d, %q; waited %s): %w", path, h.pid, h.command, LockWait, err)
+		return fmt.Errorf("%s is in use by another %s process (pid %d, %q; waited %s): %w", path, brand.Name, h.pid, h.command, LockWait, err)
 	}
 }
 
