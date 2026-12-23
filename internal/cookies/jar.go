@@ -48,6 +48,8 @@ type CookieDB interface {
 	ClearAllCookies() error
 }
 
+// CookieJar keeps cookies in memory and persists them in db, which it opens
+// only for each operation: an open store locks out other apigent processes.
 type CookieJar struct {
 	jar *cookiejar.Jar
 	db  CookieDB
@@ -71,19 +73,31 @@ func NewCookieJar(db CookieDB) (*CookieJar, error) {
 		db:  db,
 	}
 
-	if err := db.Open(); err != nil {
-		return nil, fmt.Errorf("failed to open cookie db: %w", err)
+	err = cj.withDB(func() error {
+		if err := cj.loadFromDB(); err != nil {
+			return fmt.Errorf("failed to load cookies from db: %w", err)
+		}
+		if err := cj.cleanExpired(); err != nil {
+			return fmt.Errorf("failed to clean expired cookies: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
-
-	if err := cj.loadFromDB(); err != nil {
-		return nil, fmt.Errorf("failed to load cookies from db: %w", err)
-	}
-
-	if err := cj.cleanExpired(); err != nil {
-		return nil, fmt.Errorf("failed to clean expired cookies: %w", err)
-	}
-
 	return cj, nil
+}
+
+// withDB runs fn with the cookie store open.
+func (c *CookieJar) withDB(fn func() error) error {
+	if err := c.db.Open(); err != nil {
+		return fmt.Errorf("failed to open cookie db: %w", err)
+	}
+	err := fn()
+	if closeErr := c.db.Close(); err == nil {
+		err = closeErr
+	}
+	return err
 }
 
 // cleanExpired removes expired cookies from the database
@@ -223,7 +237,7 @@ func (c *CookieJar) SetCookies(u *url.URL, cookies []*http.Cookie) {
 
 	// http.CookieJar has no error to return, so say that the cookies only
 	// last for this run.
-	if err := c.db.SetCookies(entries); err != nil {
+	if err := c.withDB(func() error { return c.db.SetCookies(entries) }); err != nil {
 		fmt.Fprintf(os.Stderr, "Warning: cookies were not saved: %v\n", err)
 	}
 }
@@ -258,7 +272,7 @@ func (c *CookieJar) ClearAll() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	if err := c.db.ClearAllCookies(); err != nil {
+	if err := c.withDB(c.db.ClearAllCookies); err != nil {
 		return err
 	}
 
@@ -274,11 +288,15 @@ func (c *CookieJar) DeleteCookie(host, name string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	if err := c.db.DeleteCookie(host, name); err != nil {
+	var entries []*cookieJarEntry
+	err := c.withDB(func() error {
+		if err := c.db.DeleteCookie(host, name); err != nil {
+			return err
+		}
+		var err error
+		entries, err = c.db.GetAllCookies()
 		return err
-	}
-
-	entries, err := c.db.GetAllCookies()
+	})
 	if err != nil {
 		return err
 	}
@@ -300,11 +318,17 @@ func (c *CookieJar) DeleteCookie(host, name string) error {
 func (c *CookieJar) List() ([]*cookieJarEntry, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.db.GetAllCookies()
+	var entries []*cookieJarEntry
+	err := c.withDB(func() error {
+		var err error
+		entries, err = c.db.GetAllCookies()
+		return err
+	})
+	return entries, err
 }
 
 type LMDBCookieDB struct {
-	db     *leveldb.DB
+	db     *leveldbx.DB
 	dbPath string
 	key    []byte // loaded on first use
 }

@@ -86,7 +86,7 @@ type ListOptions struct {
 
 // LMDB implements DB using goleveldb (LMDB-like storage)
 type LMDB struct {
-	DB     *leveldb.DB
+	DB     *leveldbx.DB
 	dbPath string
 	mu     sync.Mutex
 }
@@ -156,6 +156,7 @@ func (db *LMDB) Open() error {
 		// Fresh DB or legacy DB without version key — write current version
 		versionData, _ := json.Marshal(currentSchemaVersion)
 		if err := db.DB.Put([]byte("schema_version"), versionData, &opt.WriteOptions{Sync: true}); err != nil {
+			db.DB.Close()
 			return fmt.Errorf("failed to write schema version: %w", err)
 		}
 	} else {
