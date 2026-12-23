@@ -1,14 +1,14 @@
 # Changelog
 
-## [Unreleased]
+## [v0.9.9] - 2026-12-23
 
 ### Security
 
-- Local encryption keys (environment machine key, DB and project file-backed collection keys, and cookie DB key) are now stored in the OS keychain under the existing `gurl` service, falling back to `0600` key files on disk only when the keychain is unavailable (e.g. headless Linux/CI). Existing disk keys are migrated into the keychain and removed once verified.
+- New local encryption keys (environment machine key, collection keys and cookie key) are stored in the OS keychain under the existing `gurl` service, or in `0600` key files when the keychain is unavailable (e.g. headless Linux/CI). Existing key files stay in use and are not moved, so older versions keep reading them. When a key is in the keychain and the keychain can't be read, commands that need the key fail instead of creating a replacement. Older versions can't read secrets saved with a keychain key.
 - `collection unlock` now fails closed when the OS keychain is unavailable instead of silently rewriting a passphrase-protected collection to a local `collection.key` file.
-- Cookies are encrypted at rest with AES-256-GCM (`gurlenc:v1:`) in the cookie database. Existing plaintext cookies (including base64 values) remain readable.
+- Cookies are encrypted at rest with AES-256-GCM (`gurlenc:v1:`) in the cookie database. Existing plaintext cookies (including base64 values) remain readable. Versions before this one can't use cookies it saves; run `cookies clear` after a downgrade.
 - `env import --file`, `collection import --file`, and `--persist` (for both environments and collections) now automatically mark sensitively named variables (matching `internal/redact.SensitiveName`) as secret so they are encrypted at rest.
-- `export` and `collection export` now write output files with mode `0600` instead of `0644`.
+- `export` and `collection export` now write output files with mode `0600` instead of `0644`, including when they overwrite an existing file.
 - `save`, `export`, `collection export`, and `share` warn on stderr when requests contain literal secrets in headers, auth params, or query parameters (without printing the secret values).
 
 ### Fixed

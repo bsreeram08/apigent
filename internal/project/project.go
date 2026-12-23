@@ -153,23 +153,25 @@ func isDir(path string) bool {
 }
 
 func writeGitignore(path string) error {
-	const contents = "# Local collection encryption keys are machine-specific.\n**/collection.key\n"
 	existing, err := os.ReadFile(path)
-	if err == nil {
-		if string(existing) == contents {
-			return nil
-		}
-		if len(existing) > 0 && existing[len(existing)-1] != '\n' {
-			existing = append(existing, '\n')
-		}
-		if containsLine(string(existing), "**/collection.key") {
-			return nil
-		}
-		existing = append(existing, []byte("**/collection.key\n")...)
-		return os.WriteFile(path, existing, 0644)
-	}
-	if !os.IsNotExist(err) {
+	if err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("failed to read project .gitignore: %w", err)
+	}
+	contents := string(existing)
+	if contents == "" {
+		contents = "# Local collection encryption keys are machine-specific.\n"
+	} else if contents[len(contents)-1] != '\n' {
+		contents += "\n"
+	}
+	complete := true
+	for _, pattern := range []string{"**/collection.key", "**/collection.key.ref"} {
+		if !containsLine(contents, pattern) {
+			contents += pattern + "\n"
+			complete = false
+		}
+	}
+	if complete {
+		return nil
 	}
 	if err := os.WriteFile(path, []byte(contents), 0644); err != nil {
 		return fmt.Errorf("failed to write project .gitignore: %w", err)

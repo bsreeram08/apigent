@@ -44,117 +44,159 @@ func (m *memoryKeyring) Delete(service, user string) error {
 
 type failingKeyring struct{ err error }
 
-func (f failingKeyring) Get(service, user string) (string, error)      { return "", f.err }
-func (f failingKeyring) Set(service, user, password string) error      { return f.err }
-func (f failingKeyring) Delete(service, user string) error             { return f.err }
+func (f failingKeyring) Get(service, user string) (string, error) { return "", f.err }
+func (f failingKeyring) Set(service, user, password string) error { return f.err }
+func (f failingKeyring) Delete(service, user string) error        { return f.err }
 
-func TestGetOrCreateKeyPrefersKeyringWithoutWritingFile(t *testing.T) {
-	kr := newMemoryKeyring()
-	defer UseKeyring(kr)()
+// readFailingKeyring can be written but not read, like a denied prompt.
+type readFailingKeyring struct{ *memoryKeyring }
 
-	keyPath := filepath.Join(t.TempDir(), ".secret-key")
-	key1, err := GetOrCreateKey("test-account", keyPath)
+func (readFailingKeyring) Get(service, user string) (string, error) {
+	return "", errors.New("denied")
+}
+
+func mustKey(t *testing.T, path string) []byte {
+	t.Helper()
+	key, err := GetOrCreateKey("test", path)
 	if err != nil {
-		t.Fatalf("GetOrCreateKey failed: %v", err)
+		t.Fatalf("GetOrCreateKey: %v", err)
 	}
-	if len(key1) != KeySize {
-		t.Fatalf("expected %d-byte key, got %d", KeySize, len(key1))
-	}
-	if _, err := os.Stat(keyPath); !os.IsNotExist(err) {
-		t.Fatalf("expected no disk key file when keyring works, got err=%v", err)
-	}
+	return key
+}
 
-	key2, err := ReadKey("test-account", keyPath)
-	if err != nil {
-		t.Fatalf("ReadKey failed: %v", err)
+func TestKeyGoesToKeyringWithoutKeyFile(t *testing.T) {
+	defer UseKeyring(newMemoryKeyring())()
+	path := filepath.Join(t.TempDir(), "k")
+	key := mustKey(t, path)
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("expected no key file, got err=%v", err)
 	}
-	if !bytes.Equal(key1, key2) {
-		t.Fatal("ReadKey did not return the same key from keyring")
+	ref, err := os.ReadFile(path + keyRefSuffix)
+	if err != nil || bytes.Contains(ref, key) {
+		t.Fatalf("bad reference file: err=%v", err)
+	}
+	if !bytes.Equal(key, mustKey(t, path)) {
+		t.Fatal("second call returned another key")
 	}
 }
 
-func TestGetOrCreateKeyFallsBackToFileWhenKeyringUnavailable(t *testing.T) {
-	defer UseKeyring(failingKeyring{err: errors.New("no secret service")})()
-
-	keyPath := filepath.Join(t.TempDir(), ".secret-key")
-	key1, err := GetOrCreateKey("test-account", keyPath)
+func TestKeyFallsBackToFileAndStaysThere(t *testing.T) {
+	restore := UseKeyring(failingKeyring{err: errors.New("no secret service")})
+	path := filepath.Join(t.TempDir(), "k")
+	key := mustKey(t, path)
+	restore()
+	info, err := os.Stat(path)
 	if err != nil {
-		t.Fatalf("GetOrCreateKey failed: %v", err)
-	}
-	info, err := os.Stat(keyPath)
-	if err != nil {
-		t.Fatalf("expected fallback key file to exist: %v", err)
+		t.Fatalf("expected a key file: %v", err)
 	}
 	if info.Mode().Perm() != 0600 {
-		t.Fatalf("expected key file mode 0600, got %o", info.Mode().Perm())
+		t.Fatalf("expected mode 0600, got %o", info.Mode().Perm())
 	}
 
-	key2, err := ReadKey("test-account", keyPath)
-	if err != nil {
-		t.Fatalf("ReadKey fallback failed: %v", err)
+	// The keychain becoming available later must not change or move the key.
+	kr := newMemoryKeyring()
+	defer UseKeyring(kr)()
+	if !bytes.Equal(key, mustKey(t, path)) || len(kr.entries) != 0 {
+		t.Fatal("existing key file was not kept in use")
 	}
-	if !bytes.Equal(key1, key2) {
-		t.Fatal("ReadKey did not return the same fallback key")
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("key file was removed: %v", err)
 	}
 }
 
-func TestGetOrCreateKeyMigratesExistingFileToKeyring(t *testing.T) {
+func TestUnreadableKeyringNeverReplacesKey(t *testing.T) {
+	kr := newMemoryKeyring()
+	path := filepath.Join(t.TempDir(), "k")
+	restore := UseKeyring(kr)
+	key := mustKey(t, path)
+	restore()
+
+	for name, broken := range map[string]Keyring{
+		"locked":      failingKeyring{err: errors.New("locked")},
+		"read denied": readFailingKeyring{kr},
+		"entry gone":  newMemoryKeyring(),
+	} {
+		restore := UseKeyring(broken)
+		_, err := GetOrCreateKey("test", path)
+		restore()
+		if err == nil {
+			t.Fatalf("%s: expected an error instead of a new key", name)
+		}
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("%s: a competing key file was written", name)
+		}
+	}
+
+	defer UseKeyring(kr)()
+	if !bytes.Equal(key, mustKey(t, path)) {
+		t.Fatal("original key was lost")
+	}
+}
+
+func TestInvalidKeyFileIsNotOverwritten(t *testing.T) {
+	defer UseKeyring(newMemoryKeyring())()
+	path := filepath.Join(t.TempDir(), "k")
+	if err := os.WriteFile(path, []byte("short"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := GetOrCreateKey("test", path); err == nil {
+		t.Fatal("expected an error for a damaged key file")
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != "short" {
+		t.Fatalf("damaged key file was changed: %v", err)
+	}
+}
+
+func TestConcurrentCreateAgreesOnOneKey(t *testing.T) {
 	kr := newMemoryKeyring()
 	defer UseKeyring(kr)()
-
-	keyPath := filepath.Join(t.TempDir(), ".secret-key")
-	existing, err := GetOrCreateKeyAt(keyPath)
-	if err != nil {
-		t.Fatalf("GetOrCreateKeyAt failed: %v", err)
+	path := filepath.Join(t.TempDir(), "k")
+	keys := make([][]byte, 16)
+	var wg sync.WaitGroup
+	for i := range keys {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			keys[i], _ = GetOrCreateKey("test", path)
+		}()
 	}
-
-	migrated, err := GetOrCreateKey("migrate-account", keyPath)
-	if err != nil {
-		t.Fatalf("GetOrCreateKey migration failed: %v", err)
+	wg.Wait()
+	want := mustKey(t, path)
+	for i, key := range keys {
+		if !bytes.Equal(key, want) {
+			t.Fatalf("caller %d got another key", i)
+		}
 	}
-	if !bytes.Equal(existing, migrated) {
-		t.Fatal("migration changed the key")
-	}
-	if _, err := os.Stat(keyPath); !os.IsNotExist(err) {
-		t.Fatalf("expected legacy disk key to be removed after verified migration, got err=%v", err)
-	}
-
-	fromKeyring, err := ReadKey("migrate-account", keyPath)
-	if err != nil {
-		t.Fatalf("ReadKey after migration failed: %v", err)
-	}
-	if !bytes.Equal(existing, fromKeyring) {
-		t.Fatal("keyring key does not match migrated key")
+	if len(kr.entries) != 1 {
+		t.Fatalf("expected one keychain entry, got %d", len(kr.entries))
 	}
 }
 
 func TestReadKeyReturnsErrNotExistWhenMissing(t *testing.T) {
 	defer UseKeyring(newMemoryKeyring())()
-
-	_, err := ReadKey("missing", filepath.Join(t.TempDir(), "nope.key"))
-	if !errors.Is(err, os.ErrNotExist) {
+	if _, err := ReadKey(filepath.Join(t.TempDir(), "k")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("expected os.ErrNotExist, got %v", err)
 	}
 }
 
-func TestDeleteKeyRemovesBothKeyringAndFile(t *testing.T) {
+func TestDeleteKeyRemovesKeyringEntryAndFiles(t *testing.T) {
 	kr := newMemoryKeyring()
 	defer UseKeyring(kr)()
+	path := filepath.Join(t.TempDir(), "k")
+	mustKey(t, path)
+	if err := DeleteKey(path); err != nil {
+		t.Fatalf("DeleteKey: %v", err)
+	}
+	if len(kr.entries) != 0 {
+		t.Fatal("keychain entry was kept")
+	}
+	if _, err := ReadKey(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected no key left, got %v", err)
+	}
+}
 
-	keyPath := filepath.Join(t.TempDir(), "del.key")
-	if _, err := GetOrCreateKeyAt(keyPath); err != nil {
-		t.Fatalf("GetOrCreateKeyAt failed: %v", err)
-	}
-	if err := KeyringSet("del-account", "c29tZXZhbHVl"); err != nil {
-		t.Fatalf("KeyringSet failed: %v", err)
-	}
-	if err := DeleteKey("del-account", keyPath); err != nil {
-		t.Fatalf("DeleteKey failed: %v", err)
-	}
-	if _, err := os.Stat(keyPath); !os.IsNotExist(err) {
-		t.Fatalf("expected key file removed, got %v", err)
-	}
-	if _, err := KeyringGet("del-account"); !errors.Is(err, ErrKeyringNotFound) {
-		t.Fatalf("expected keyring entry removed, got %v", err)
+func TestRealKeychainIsDisabledInTests(t *testing.T) {
+	if _, err := KeyringGet("anything"); !errors.Is(err, errTestKeyring) {
+		t.Fatalf("test reached the real keychain: %v", err)
 	}
 }

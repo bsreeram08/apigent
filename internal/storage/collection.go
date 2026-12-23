@@ -316,13 +316,11 @@ func decryptDBCollectionForUse(collection *types.Collection) error {
 
 	key, err := readCollectionLocalKey(collection.ID)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return &CollectionLockedError{
-				Name: collection.Name,
-				Hint: fmt.Sprintf("missing local collection key; restore ~/.local/share/apigent/keys/%s.key or re-import", safePathComponent(collection.ID)),
-			}
+		hint := err.Error()
+		if errors.Is(err, os.ErrNotExist) {
+			hint = fmt.Sprintf("missing local collection key; restore ~/.local/share/apigent/keys/%s.key or re-import", safePathComponent(collection.ID))
 		}
-		return err
+		return &CollectionLockedError{Name: collection.Name, Hint: hint}
 	}
 	return decryptCollectionSecrets(collection, key)
 }
