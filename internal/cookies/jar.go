@@ -221,7 +221,11 @@ func (c *CookieJar) SetCookies(u *url.URL, cookies []*http.Cookie) {
 		return
 	}
 
-	c.db.SetCookies(entries)
+	// http.CookieJar has no error to return, so say that the cookies only
+	// last for this run.
+	if err := c.db.SetCookies(entries); err != nil {
+		fmt.Fprintf(os.Stderr, "Warning: cookies were not saved: %v\n", err)
+	}
 }
 
 // defaultPath is the RFC 6265 section 5.1.4 default-path of a cookie set
