@@ -81,5 +81,5 @@ Synopsis apigent …
 
 
 ---
-Generated on 2026-12-18 13:26:48 UTC
+Generated on 2026-12-23 12:35:12 UTC
 Site: https://bsreeram08.github.io/apigent/latest/
