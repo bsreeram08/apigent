@@ -31,6 +31,12 @@ apigent edit <name> [flags]
 | `--assert` | `-a` | none | Add an assertion `field=op=value` (repeatable) |
 | `--auth` | | none | Auth type: `basic`, `bearer`, `apikey`, `oauth1`, `oauth2`, `awsv4`, `digest`, `ntlm`, `none` |
 | `--auth-param` | | none | Auth parameter `KEY=VALUE` (repeatable) |
+| `--ask` | | none | Ask for this variable on every run, hidden, and never store it (repeatable; same as `{{NAME:ask}}`) |
+| `--redact` | | none | Mask a response value in records: `jsonpath:$.a.b` or `header:NAME` (repeatable) |
+| `--no-record-body` | | `false` | Keep response bodies out of execution records |
+| `--remove-ask` | | none | Undo `--ask NAME` (repeatable) |
+| `--remove-redact` | | none | Undo `--redact RULE` (repeatable) |
+| `--record-body` | | `false` | Undo `--no-record-body` |
 
 ## Aliases
 

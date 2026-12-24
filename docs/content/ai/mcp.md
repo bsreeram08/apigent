@@ -50,6 +50,10 @@ The result is the [`run --json` object]({{< relref "/ai/json-output" >}}), with 
 {"ok":true,"status":200,"url":"https://api.example.com/users/42","body":{"id":"42","auth":"Bearer *****"}}
 ```
 
+## Secrets that are asked for
+
+Ask variables (`{{NAME:ask}}`) and undefined placeholders named like secrets, such as `API_KEY` or `adminToken`, are not tool arguments. The server asks you for them on a one-time page on `127.0.0.1`, through MCP URL elicitation, so the value never reaches the model. A client that doesn't support URL elicitation (MCP 2025-11-25) gets a refusal that names the command to run in a terminal.
+
 ## Why an agent can't redirect your secrets
 
 If a tool call could set any variable, an agent could pass `BASE_URL=https://attacker.example`. The request would then go out with your `Authorization` header to a host the agent controls. apigent refuses any argument that the environment or collection already defines, and nothing is sent:
@@ -64,7 +68,9 @@ Pinning the environment only governs placeholders. A request saved with a litera
 
 ## Large libraries
 
-Every saved request becomes a tool, and each tool's definition goes into the agent's context. A few hundred requests can add up to tens of thousands of tokens. Register one server per collection with `--collection` to keep each one small and focused.
+Every saved request becomes a tool, and each tool's definition goes into the agent's context. A few hundred requests can add up to tens of thousands of tokens. Before v0.9.11, listing hundreds of tools could also take so long that the client timed out.
+
+Register one server per collection with `--collection` to keep each one small and focused.
 
 ## Under the hood
 

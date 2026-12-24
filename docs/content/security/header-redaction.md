@@ -54,7 +54,7 @@ curl -X 'GET' -H 'Authorization: <your-token-here>' 'http://127.0.0.1:18731/x?to
 
 ## Execution records never store secrets
 
-Every run is recorded so you can [diagnose failures]({{< relref "/guides/diagnosing" >}}). Before a record is saved, secret variable values, literal credential headers and sensitive query parameters are masked, every occurrence of those values is scrubbed from the URL, request headers, request body, error and assertion messages, and sensitive response headers are masked. `apigent diag` therefore compares secret variables by origin only. Response bodies are stored as received.
+Every run is recorded so you can [diagnose failures]({{< relref "/guides/diagnosing" >}}). Before a record is saved, secret variable values, literal credential headers and sensitive query parameters are masked, every occurrence of those values is scrubbed from the URL, request headers, request body, error and assertion messages, and sensitive response headers are masked. `apigent diag` therefore compares secret variables by origin only. Response bodies are stored as received, except values covered by a `--redact` rule. `--no-record-body` keeps them out of records.
 
 ## --reveal
 

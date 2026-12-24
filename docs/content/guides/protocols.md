@@ -1,11 +1,11 @@
 ---
 title: "Other protocols"
-description: "Call GraphQL, gRPC, WebSocket and SSE endpoints from the terminal."
+description: "Call GraphQL, gRPC, WebSocket, SSE and MQTT endpoints from the terminal."
 weight: 7
 aliases: ["/protocols/", "/protocols/graphql/", "/protocols/grpc-and-websocket/"]
 ---
 
-Saved requests are HTTP. For other protocols apigent has one-shot commands that take the endpoint as an argument. They are not saved, recorded, or filled from environments.
+Saved requests are HTTP. For other protocols apigent has one-shot commands that take the endpoint as an argument. They are not saved or recorded, and only `mqtt` fills placeholders from environments.
 
 ## GraphQL
 
@@ -35,6 +35,7 @@ TLS options: `--cacert`, `--cert`, `--key`, `--server-name`, or `--insecure` for
 ```bash
 apigent ws wss://echo.example.com --send '{"type":"ping"}'     # send one message and exit
 apigent ws wss://echo.example.com --pretty --timestamp         # interactive (stdin/stdout)
+apigent ws wss://echo.example.com --send ping --json           # {"ok":true,"type":"text","body":"ping"}
 ```
 
 Flags: [`apigent ws`]({{< relref "/cli/ws" >}}).
@@ -46,3 +47,15 @@ apigent sse https://api.example.com/events --event order.created --json
 ```
 
 Flags: [`apigent sse`]({{< relref "/cli/sse" >}}).
+
+## MQTT
+
+```bash
+apigent mqtt pub 'mqtts://{{MQTT_HOST}}' -u '{{MQTT_USER}}' -P '{{MQTT_PASSWORD}}' \
+  -t devices/42/cmd -m '{"op":"ping"}' --qos 1
+
+apigent mqtt sub 'mqtts://{{MQTT_HOST}}' -u '{{MQTT_USER}}' -P '{{MQTT_PASSWORD}}' \
+  -t 'devices/+/status' --count 1 --for 30s
+```
+
+The placeholders are filled from the active environment, or the one named with `--env`. Flags: [`apigent mqtt`]({{< relref "/cli/mqtt" >}}).

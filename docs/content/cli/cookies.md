@@ -16,13 +16,16 @@ apigent cookies <subcommand> [arguments]
 
 ### list
 
-List all stored cookies (domain, name, value; long values are truncated).
+List all stored cookies. Values are masked unless you pass `--reveal`.
 
 ```bash
-apigent cookies list
+apigent cookies list [--json] [--reveal]
 ```
 
-None.
+| Flag | Short | Default | Description |
+|------|-------|---------|-------------|
+| `--json` | `-j` | `false` | JSON output |
+| `--reveal` | | `false` | Show cookie values instead of masking them (refused in agent mode) |
 
 Aliases: `ls`, `l`
 
@@ -78,4 +81,5 @@ apigent cookies clear
 ## Related commands
 
 - [`apigent run`]({{< relref "/cli/run" >}}) - Execute a saved request
+- [Credential storage]({{< relref "/security/credential-storage#cookies-encrypted" >}}) - How cookies are encrypted
 - [Header redaction]({{< relref "/security/header-redaction" >}}) - `Cookie` and `Set-Cookie` masking
