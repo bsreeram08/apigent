@@ -31,7 +31,7 @@ Every `send` is recorded like a `run`, so failures can be inspected with [`apige
 | `auth none` / `auth basic <user> <pass>` / `auth bearer <token>` / `auth apikey [header] <value>` | Configure auth |
 | `env list` / `env use <name>` / `env show` | Inspect or switch environments |
 | `save [name]` | Save the current draft |
-| `send [key=value ...]` | Send the current draft; missing variables are prompted for |
+| `send [key=value ...]` | Send the current draft; missing variables are prompted for. Ctrl-C stops the request and returns to the prompt |
 | `close` | Close the current draft |
 | `quit` | Exit the shell |
 

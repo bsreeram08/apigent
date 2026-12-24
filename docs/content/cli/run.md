@@ -34,6 +34,10 @@ request failed: HTTP 500 (id: bbd47546) — inspect with: apigent diag bbd47546
 
 Pass that id to [`apigent diag`]({{< relref "/cli/diag" >}}). Execution records never contain secrets; see [Header Redaction]({{< relref "/security/header-redaction" >}}).
 
+### Timeouts
+
+A request stops after the first of these that is set: `--timeout`, the timeout saved with the request, `timeout` under `[general]` in the [config file]({{< relref "/docs/installation" >}}), or 30 seconds. The limit covers the whole exchange, from connecting to reading the body. For an endpoint that takes longer, raise it, for example `--timeout 2m`.
+
 ## Flags
 
 | Flag | Short | Default | Description |
@@ -43,7 +47,7 @@ Pass that id to [`apigent diag`]({{< relref "/cli/diag" >}}). Execution records 
 | `--format` | `-f` | `auto` | Output format: `auto`, `json`, or `table` |
 | `--output` | `-o` | none | Write the response to a file (`-` for stdout). Refused in agent mode. |
 | `--force` | | `false` | Overwrite the output file if it exists |
-| `--timeout` | | none | Request timeout (e.g., `5s`, `1m`, `30s`) |
+| `--timeout` | | see [Timeouts](#timeouts) | Request timeout (e.g., `5s`, `1m`). Must be positive. |
 | `--chain` | `--ch` | `false` | Enable request chaining via `setNextRequest` |
 | `--persist` | | `false` | Write extracted and script-set variables back to their variable origin |
 | `--dry-run` | | `false` | Resolve the request and print it without sending it |

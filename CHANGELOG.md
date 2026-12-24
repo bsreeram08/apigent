@@ -1,5 +1,20 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- `mcp` runs calls to GET, HEAD and OPTIONS requests in parallel, up to 8 at a time. Calls to other methods still run one at a time, in order. The two groups don't wait for each other: a client that needs a write to finish before a read must wait for the write's result.
+- `[general] timeout` in the config file now takes effect, as documented: it is the default for requests without their own timeout. It was ignored before. `--timeout` and a request's saved timeout override it, and the default stays 30 seconds. A value that can't be used gives a warning.
+- `--timeout` rejects zero, negative, empty and malformed durations (exit 2). `--timeout 0s` silently meant 30 seconds before. A saved request with a `0s` timeout keeps using the default; a malformed one is now an error in every command that sends it.
+
+### Fixed
+
+- One slow request no longer blocks an `mcp` server. Pings, tool listings and unrelated calls are answered while a call is running or waiting for the user to enter a secret.
+- `mcp` stops a call when the client cancels it.
+- Ctrl-C during `send` in `shell` stops the request and returns to the prompt. It had no effect until the request timed out.
+- `update` stops when no data arrives for 30 seconds or when Ctrl-C is pressed. A stalled download could hang forever.
+
 ## [v0.9.11] - 2026-12-24
 
 ### Added
