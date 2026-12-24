@@ -45,6 +45,8 @@ func setupMainTest(t *testing.T) {
 	t.Setenv("APIGENT_DB_PATH", filepath.Join(t.TempDir(), "apigent.db"))
 	t.Setenv("APIGENT_COOKIE_DB_PATH", filepath.Join(t.TempDir(), "apigent-cookies.db"))
 	t.Setenv("APIGENT_PLUGIN_DIR", t.TempDir())
+	t.Setenv("APIGENT_CONFIG_PATH", "")
+	t.Setenv("GURL_CONFIG_PATH", "")
 	t.Setenv("APIGENT_AGENT", "")
 	t.Setenv("GURL_AGENT", "")
 	t.Setenv("APIGENT_NO_INPUT", "")
