@@ -4,9 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -259,5 +263,377 @@ func TestMCPCallFindsToolsWithClashingNames(t *testing.T) {
 		if len(*calls) != 1 || (*calls)[0][0] != e.req.Name {
 			t.Errorf("tool %s ran %v, want request %q", e.tool.Name, *calls, e.req.Name)
 		}
+	}
+}
+
+// toolCall is a tools/call message; id is JSON, args are name, value pairs.
+func toolCall(id, tool string, args ...string) string {
+	values := map[string]string{}
+	for i := 0; i < len(args); i += 2 {
+		values[args[i]] = args[i+1]
+	}
+	raw, _ := json.Marshal(values)
+	return fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"method":"tools/call","params":{"name":%q,"arguments":%s}}`, id, tool, raw)
+}
+
+// cancelCall is the notification that cancels the request with JSON id.
+func cancelCall(id string) string {
+	return fmt.Sprintf(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":%s,"reason":"test"}}`, id)
+}
+
+// gatedRuns replaces a server's runRequest: each run reports that it started
+// and then hangs until the test releases it or its context ends. Runs are
+// named after their last --var, or after the request when they have none.
+type gatedRuns struct {
+	t       *testing.T
+	started chan string
+	stopped chan string // runs whose context ended
+
+	mu     sync.Mutex
+	gates  map[string]chan struct{}
+	active int
+	most   int // the most runs active at once
+}
+
+func gateRuns(t *testing.T, srv *mcpServer) *gatedRuns {
+	g := &gatedRuns{t: t, started: make(chan string, 100), stopped: make(chan string, 100), gates: map[string]chan struct{}{}}
+	srv.runRequest = func(ctx context.Context, args []string, _ map[string]string) ([]byte, error) {
+		name := args[0]
+		if slices.Contains(args, "--var") {
+			name = args[len(args)-1]
+		}
+		g.count(1)
+		defer g.count(-1)
+		g.started <- name
+		select {
+		case <-g.gate(name):
+			return []byte(`{"ok":true}`), nil
+		case <-ctx.Done():
+			g.stopped <- name
+			return nil, ctx.Err()
+		}
+	}
+	return g
+}
+
+func (g *gatedRuns) count(n int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.active += n
+	g.most = max(g.most, g.active)
+}
+
+func (g *gatedRuns) gate(name string) chan struct{} {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.gates[name] == nil {
+		g.gates[name] = make(chan struct{})
+	}
+	return g.gates[name]
+}
+
+// release lets one run called name finish.
+func (g *gatedRuns) release(name string) {
+	g.t.Helper()
+	select {
+	case g.gate(name) <- struct{}{}:
+	case <-time.After(5 * time.Second):
+		g.t.Fatalf("%s is not running", name)
+	}
+}
+
+func (g *gatedRuns) next(from chan string) string {
+	g.t.Helper()
+	select {
+	case name := <-from:
+		return name
+	case <-time.After(5 * time.Second):
+		g.t.Fatal("no run started or stopped")
+		return ""
+	}
+}
+
+func (g *gatedRuns) wantStart(name string) {
+	g.t.Helper()
+	if got := g.next(g.started); got != name {
+		g.t.Fatalf("%s started, want %s", got, name)
+	}
+}
+
+func (g *gatedRuns) wantStop(name string) {
+	g.t.Helper()
+	if got := g.next(g.stopped); got != name {
+		g.t.Fatalf("%s stopped, want %s", got, name)
+	}
+}
+
+func (g *gatedRuns) wantNoStart() {
+	g.t.Helper()
+	select {
+	case name := <-g.started:
+		g.t.Fatalf("%s started, want it to wait", name)
+	default:
+	}
+}
+
+const listToolsMsg = `{"jsonrpc":"2.0","id":"list","method":"tools/list"}`
+
+// settle returns once every call sent before has been looked up and queued:
+// tools/list takes its turn behind them.
+func (s *mcpSession) settle() {
+	s.t.Helper()
+	s.send(listToolsMsg)
+	s.wantResponses(`"list"`)
+}
+
+// callsFixture is mcpFixture with gated runs and the write tool pay.
+func callsFixture(t *testing.T) (*mcpServer, *gatedRuns) {
+	t.Helper()
+	srv, _ := mcpFixture(t)
+	saveTestRequest(t, srv.db, &types.SavedRequest{Name: "pay", Method: "POST", URL: "{{BASE_URL}}/pay/{{N}}"})
+	return srv, gateRuns(t, srv)
+}
+
+func TestMCPAnswersWhileCallsRun(t *testing.T) {
+	srv, runs := callsFixture(t)
+	s := startMCPSession(t, srv)
+	s.send(toolCall("1", "get_user", "USER_ID", "1"))
+	runs.wantStart("USER_ID=1")
+	s.send(toolCall("2", "pay", "N", "1"))
+	runs.wantStart("N=1") // a write doesn't wait for a read
+	s.send(toolCall("3", "pay", "N", "2"))
+
+	for _, m := range []struct{ id, msg string }{
+		{"10", `{"jsonrpc":"2.0","id":10,"method":"ping"}`},
+		{"11", `{"jsonrpc":"2.0","id":11,"method":"tools/list"}`},
+		{"12", `{"jsonrpc":"2.0","id":12,"method":"initialize","params":{}}`},
+	} {
+		s.send(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)
+		s.send(m.msg)
+		if resp := s.wantResponses(m.id)[m.id]; resp["result"] == nil {
+			t.Fatalf("want a result, got %v", resp)
+		}
+	}
+
+	runs.release("USER_ID=1")
+	s.wantResponses("1")
+	runs.release("N=1")
+	s.wantResponses("2")
+	runs.release("N=2")
+	s.wantResponses("3")
+	s.finish()
+}
+
+func TestMCPReadsRunTogetherUpToTheCap(t *testing.T) {
+	srv, runs := callsFixture(t)
+	s := startMCPSession(t, srv)
+	const reads = maxConcurrentReads + 2
+	var ids []string
+	for i := range reads {
+		id := strconv.Itoa(i)
+		ids = append(ids, id)
+		s.send(toolCall(id, "get_user", "USER_ID", id))
+	}
+	running := map[string]bool{}
+	for range maxConcurrentReads {
+		running[runs.next(runs.started)] = true
+	}
+	for i := range maxConcurrentReads {
+		if !running[fmt.Sprintf("USER_ID=%d", i)] {
+			t.Fatalf("the first %d reads should run, got %v", maxConcurrentReads, running)
+		}
+	}
+	s.settle() // also: the queued reads hold up nothing else
+	runs.wantNoStart()
+
+	// Each read that ends lets the next one in line start.
+	runs.release("USER_ID=3")
+	s.wantResponses("3")
+	runs.wantStart(fmt.Sprintf("USER_ID=%d", maxConcurrentReads))
+	for i, id := range ids {
+		if i != 3 {
+			go func() { runs.gate("USER_ID=" + id) <- struct{}{} }()
+		}
+	}
+	s.responses(reads - 1)
+	s.finish()
+	if runs.most != maxConcurrentReads {
+		t.Errorf("%d reads ran at once, want %d", runs.most, maxConcurrentReads)
+	}
+}
+
+func TestMCPReadsDontWaitForWrites(t *testing.T) {
+	srv, runs := callsFixture(t)
+	s := startMCPSession(t, srv)
+	s.send(toolCall("1", "pay", "N", "1"))
+	runs.wantStart("N=1")
+	s.send(toolCall("2", "pay", "N", "2"))
+	s.send(toolCall("3", "get_user", "USER_ID", "1"))
+	runs.wantStart("USER_ID=1")
+	runs.release("USER_ID=1")
+	s.wantResponses("3")
+	runs.release("N=1")
+	runs.wantStart("N=2")
+	runs.release("N=2")
+	s.wantResponses("1", "2")
+	s.finish()
+}
+
+func TestMCPWritesRunOneAtATimeInArrivalOrder(t *testing.T) {
+	srv, _ := callsFixture(t)
+	// Not synchronised on purpose: the race detector reports overlapping runs.
+	var order, want []string
+	srv.runRequest = func(_ context.Context, args []string, _ map[string]string) ([]byte, error) {
+		order = append(order, args[len(args)-1])
+		return []byte(`{"ok":true}`), nil
+	}
+	var msgs []string
+	for i := range 50 {
+		msgs = append(msgs, toolCall(strconv.Itoa(i), "pay", "N", strconv.Itoa(i)))
+		want = append(want, fmt.Sprintf("N=%d", i))
+	}
+	if got := rpc(t, srv, msgs...); len(got) != len(msgs) {
+		t.Fatalf("want %d responses, got %d", len(msgs), len(got))
+	}
+	if !slices.Equal(order, want) {
+		t.Fatalf("writes ran in order %v", order)
+	}
+}
+
+func TestMCPSecondWriteWaitsForTheFirst(t *testing.T) {
+	srv, runs := callsFixture(t)
+	s := startMCPSession(t, srv)
+	s.send(toolCall("1", "pay", "N", "1"))
+	s.send(toolCall("2", "pay", "N", "2"))
+	runs.wantStart("N=1")
+	s.settle()
+	runs.wantNoStart()
+	runs.release("N=1")
+	runs.wantStart("N=2")
+	runs.release("N=2")
+	s.wantResponses("1", "2")
+	s.finish()
+	if runs.most != 1 {
+		t.Errorf("%d writes ran at once", runs.most)
+	}
+}
+
+func TestMCPCancelStopsRunningAndQueuedCalls(t *testing.T) {
+	srv, runs := callsFixture(t)
+	s := startMCPSession(t, srv)
+	s.send(toolCall("1", "pay", "N", "1"))
+	runs.wantStart("N=1")
+	s.send(toolCall(`"1"`, "pay", "N", "2")) // the string "1" is another id
+	s.send(toolCall("3", "pay", "N", "3"))
+	s.settle()
+
+	// Unknown ids and malformed params are ignored.
+	s.send(cancelCall(`"nope"`))
+	s.send(cancelCall(`null`))
+	s.send(`{"jsonrpc":"2.0","method":"notifications/cancelled"}`)
+
+	s.send(cancelCall(`"1"`)) // queued: never runs
+	s.send(cancelCall("1"))   // running: stopped, and the next one starts
+	runs.wantStop("N=1")
+	runs.wantStart("N=3")
+	runs.release("N=3")
+	s.wantResponses("3")
+
+	s.send(cancelCall("3")) // already answered
+	s.send(toolCall("3", "get_user", "USER_ID", "1"))
+	runs.wantStart("USER_ID=1") // a later call may reuse the id
+	runs.release("USER_ID=1")
+	s.wantResponses("3")
+	s.finish() // no response for the cancelled calls
+	runs.wantNoStart()
+}
+
+func TestMCPCallsFinishAfterInputEnds(t *testing.T) {
+	srv, runs := callsFixture(t)
+	s := startMCPSession(t, srv)
+	s.send(toolCall("1", "pay", "N", "1"))
+	s.send(toolCall("2", "pay", "N", "2"))
+	s.send(toolCall("3", "get_user", "USER_ID", "1"))
+	s.in.Close()
+	for range 2 { // the write and the read, in any order
+		runs.next(runs.started)
+	}
+	runs.release("N=1")
+	s.wantResponses("1")
+	runs.wantStart("N=2")
+	runs.release("N=2")
+	s.wantResponses("2")
+	runs.release("USER_ID=1")
+	s.wantResponses("3")
+	s.finish()
+}
+
+func TestMCPStopsCallsWhenItsContextIsCancelled(t *testing.T) {
+	srv, runs := callsFixture(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	s := startMCPSessionContext(ctx, t, srv)
+	s.send(toolCall("1", "pay", "N", "1"))
+	runs.wantStart("N=1")
+	s.send(toolCall("2", "pay", "N", "2"))
+	s.settle()
+	cancel()
+	if err := s.wait(); err != nil {
+		t.Fatalf("serve returned %v, want nil", err)
+	}
+	// Runs have ended by the time serve returns, and nothing was answered.
+	if runs.active != 0 || len(runs.stopped) != 1 {
+		t.Fatalf("%d runs still active, %d stopped", runs.active, len(runs.stopped))
+	}
+	runs.wantNoStart()
+	if s.lines.Scan() {
+		t.Fatalf("unexpected message: %s", s.lines.Text())
+	}
+}
+
+// failingWriter fails every write and counts them.
+type failingWriter struct {
+	err    error
+	writes int
+}
+
+func (w *failingWriter) Write([]byte) (int, error) {
+	w.writes++
+	return 0, w.err
+}
+
+func TestMCPWriteErrorEndsServe(t *testing.T) {
+	srv, runs := callsFixture(t)
+	in, w := io.Pipe() // stays open: only the failed write ends serve
+	defer w.Close()
+	out := &failingWriter{err: errors.New("broken pipe")}
+	done := make(chan error, 1)
+	go func() { done <- srv.serve(context.Background(), in, out) }()
+	fmt.Fprintln(w, toolCall("1", "pay", "N", "1"))
+	runs.wantStart("N=1")
+	fmt.Fprintln(w, toolCall("2", "get_user", "USER_ID", "1"))
+	runs.wantStart("USER_ID=1")
+	runs.release("USER_ID=1") // its answer can't be written
+	select {
+	case err := <-done:
+		if !errors.Is(err, out.err) {
+			t.Fatalf("serve returned %v, want %v", err, out.err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("serve kept running after a failed write")
+	}
+	runs.wantStop("N=1")
+	if out.writes != 1 {
+		t.Errorf("%d writes after the output failed", out.writes-1)
+	}
+}
+
+// A post-response script can name a next request, but a tool call never
+// passes --chain, so a read stays a read.
+func TestMCPReadToolNeverChains(t *testing.T) {
+	srv, calls := mcpFixture(t)
+	saveTestRequest(t, srv.db, &types.SavedRequest{Name: "poll", Method: "GET", URL: "{{BASE_URL}}/poll", PostScript: `gurl.setNextRequest("create-order")`})
+	rpc(t, srv, toolCall("1", "poll"))
+	if want := []string{"poll", "--env", "dev"}; len(*calls) != 1 || !slices.Equal((*calls)[0], want) {
+		t.Fatalf("run args = %v, want %v", *calls, want)
 	}
 }
