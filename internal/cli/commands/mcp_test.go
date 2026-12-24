@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/bsreeram08/apigent/internal/env"
+	"github.com/bsreeram08/apigent/internal/storage"
 	"github.com/bsreeram08/apigent/internal/storage/memstore"
 	"github.com/bsreeram08/apigent/pkg/types"
 )
@@ -190,5 +192,72 @@ func TestMCPServeStopsWhenCancelledWhileWaitingForInput(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("serve kept waiting for input after its context was cancelled")
+	}
+}
+
+// countingDB counts collection lookups; each opens the real database.
+type countingDB struct {
+	storage.DB
+	lookups int
+}
+
+func (db *countingDB) GetCollectionByName(name string) (*types.Collection, error) {
+	db.lookups++
+	return db.DB.GetCollectionByName(name)
+}
+
+func TestMCPReadsEachCollectionOncePerListing(t *testing.T) {
+	srv, _ := mcpFixture(t)
+	shop := &types.Collection{Name: "shop", Variables: map[string]string{"HOST": "https://shop.example.test"}}
+	if err := srv.db.SaveCollection(shop); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 20; i++ {
+		saveTestRequest(t, srv.db, &types.SavedRequest{Name: fmt.Sprintf("r%d", i), Method: "GET", URL: "{{HOST}}/{{ID}}", Collection: "shop"})
+	}
+	db := &countingDB{DB: srv.db}
+	srv.db = db
+	entries, err := srv.tools(context.Background(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 22 {
+		t.Fatalf("want 22 tools, got %d", len(entries))
+	}
+	if db.lookups != 1 {
+		t.Errorf("collection read %d times in one listing, want 1", db.lookups)
+	}
+
+	// The next listing sees a changed collection.
+	shop.Variables = map[string]string{"HOST": "h", "ID": "1"}
+	if err := srv.db.SaveCollection(shop); err != nil {
+		t.Fatal(err)
+	}
+	entries, err = srv.tools(context.Background(), "r3")
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("want the one tool r3, got %v, %v", entries, err)
+	}
+	if props := entries[0].tool.InputSchema["properties"].(map[string]any); len(props) != 0 {
+		t.Errorf("ID is now defined by the collection, got properties %v", props)
+	}
+}
+
+func TestMCPCallFindsToolsWithClashingNames(t *testing.T) {
+	srv, calls := mcpFixture(t)
+	saveTestRequest(t, srv.db, &types.SavedRequest{Name: "get_user", Method: "GET", URL: "{{BASE_URL}}/other"})
+	list, err := srv.tools(context.Background(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range list {
+		*calls = nil
+		args := `{}`
+		if e.req.Name == "get user" {
+			args = `{"USER_ID":"1"}`
+		}
+		rpc(t, srv, fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":%q,"arguments":%s}}`, e.tool.Name, args))
+		if len(*calls) != 1 || (*calls)[0][0] != e.req.Name {
+			t.Errorf("tool %s ran %v, want request %q", e.tool.Name, *calls, e.req.Name)
+		}
 	}
 }

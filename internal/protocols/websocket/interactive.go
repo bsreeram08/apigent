@@ -1,9 +1,11 @@
 package websocket
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"strings"
@@ -16,14 +18,17 @@ type InteractiveConfig struct {
 	PrettyPrint bool
 	Color       bool
 	ShowTime    bool
+	// OnMessage, when set, gets each received message instead of the text
+	// output; sent messages are then not shown.
+	OnMessage func(data []byte, t MessageType) error
 }
 
 // InteractiveRunner manages the interactive WebSocket session
 type InteractiveRunner struct {
 	client *Client
-	stdin  *os.File
-	stdout *os.File
-	stderr *os.File
+	stdin  io.Reader
+	stdout io.Writer
+	stderr io.Writer
 	config InteractiveConfig
 }
 
@@ -38,167 +43,117 @@ func NewInteractiveRunner(client *Client, cfg InteractiveConfig) *InteractiveRun
 	}
 }
 
-// Run starts the interactive WebSocket session
-// This method blocks until the session ends
+// received is a message or the error that ended receiving.
+type received struct {
+	data []byte
+	kind MessageType
+	err  error
+}
+
+// Run sends each line of stdin as one message and prints the messages
+// received, until either side closes the connection or ctx is cancelled. At
+// the end of stdin it closes the connection, after printing the messages the
+// server sent before it saw that.
 func (r *InteractiveRunner) Run(ctx context.Context) error {
-	// Create a context that can be cancelled
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
 
-	// Set up signal handling for graceful shutdown
-	sigChan := make(chan os.Signal, 2)
-	signal.Notify(sigChan, os.Interrupt, syscall.SIGTERM)
+	in := make(chan received)
+	go r.receiveLoop(ctx, in)
+	// A blocked read of stdin can't be interrupted; that goroutine ends with
+	// the process.
+	lines := make(chan string)
+	stdinErr := make(chan error, 1)
+	go r.stdinLoop(ctx, lines, stdinErr)
 
-	// Start receive goroutine
-	errChan := make(chan error, 1)
-	msgChan := make(chan string, 1)
-
-	// Start the receive loop in a goroutine
-	go r.receiveLoop(ctx, msgChan, errChan)
-
-	// Start stdin reader in a goroutine
-	go r.stdinLoop(ctx, cancel, msgChan, errChan)
-
-	// Main loop - wait for signals or errors
-	for {
-		select {
-		case <-sigChan:
-			// Received interrupt signal
-			fmt.Fprintf(r.stderr, "\nReceived interrupt, closing connection...\n")
-			cancel()
-			r.client.Close()
-			return nil
-
-		case err := <-errChan:
-			if err != nil {
-				fmt.Fprintf(r.stderr, "Error: %v\n", err)
-				return err
-			}
-
-		case msg := <-msgChan:
-			fmt.Fprintln(r.stdout, msg)
-		}
-	}
-}
-
-// receiveLoop continuously receives messages and sends them to msgChan
-func (r *InteractiveRunner) receiveLoop(ctx context.Context, msgChan chan<- string, errChan chan<- error) {
-	defer close(msgChan)
+	closing := false
 	for {
 		select {
 		case <-ctx.Done():
-			return
-		default:
-			msgType, data, err := r.client.NextReader()
-			if err != nil {
-				select {
-				case errChan <- fmt.Errorf("receive error: %w", err):
-				case <-ctx.Done():
+			stop() // a second Ctrl-C quits at once
+			fmt.Fprintf(r.stderr, "\nInterrupted, closing connection...\n")
+			return r.client.Close()
+
+		case line, ok := <-lines:
+			if !ok {
+				lines = nil
+				if err := <-stdinErr; err != nil {
+					return fmt.Errorf("reading stdin: %w", err)
 				}
-				return
+				closing = true
+				if err := r.client.StartClose(); err != nil {
+					return err
+				}
+				continue
+			}
+			if err := r.client.SendText(line); err != nil {
+				return fmt.Errorf("send error: %w", err)
+			}
+			if r.config.OnMessage == nil {
+				fmt.Fprintln(r.stdout, r.formatMessage([]byte(line), "SENT"))
 			}
 
-			// Handle different message types
-			switch MessageType(msgType) {
-			case MessageTypeText:
-				msg := r.formatMessage(data, "RECV")
-				select {
-				case msgChan <- msg:
-				case <-ctx.Done():
-					return
+		case msg := <-in:
+			if msg.err != nil {
+				if closing {
+					return nil
 				}
-
-			case MessageTypeBinary:
-				msg := r.formatBinaryMessage(data, "RECV")
-				select {
-				case msgChan <- msg:
-				case <-ctx.Done():
-					return
+				if IsClosed(msg.err) {
+					fmt.Fprintln(r.stderr, "Connection closed by server")
+					return nil
 				}
-
-			case MessageTypeClose:
-				select {
-				case msgChan <- "Connection closed by server":
-				case <-ctx.Done():
+				return fmt.Errorf("receive error: %w", msg.err)
+			}
+			switch {
+			case r.config.OnMessage != nil:
+				if err := r.config.OnMessage(msg.data, msg.kind); err != nil {
+					return err
 				}
-				return
-
-			case MessageTypePing:
-				// Respond with pong - must include the payload from the ping
-				if err := r.client.Send(data, MessageTypePong); err != nil {
-					select {
-					case errChan <- fmt.Errorf("pong failed: %w", err):
-					case <-ctx.Done():
-					}
-					return
-				}
-
-			case MessageTypePong:
-				// Pong received, nothing to do
+			case msg.kind == MessageTypeBinary:
+				fmt.Fprintln(r.stdout, r.formatBinaryMessage(msg.data, "RECV"))
+			default:
+				fmt.Fprintln(r.stdout, r.formatMessage(msg.data, "RECV"))
 			}
 		}
 	}
 }
 
-// stdinLoop reads from stdin and sends to WebSocket
-func (r *InteractiveRunner) stdinLoop(ctx context.Context, cancel context.CancelFunc, msgChan chan<- string, errChan chan<- error) {
-	buf := make([]byte, 4096)
+// receiveLoop passes received messages to out, up to and including the
+// first error. Pings are answered by the connection itself.
+func (r *InteractiveRunner) receiveLoop(ctx context.Context, out chan<- received) {
 	for {
+		kind, data, err := r.client.NextReader()
 		select {
+		case out <- received{data, kind, err}:
 		case <-ctx.Done():
 			return
-		default:
-			// Set a deadline for read to allow checking context periodically
-			r.stdin.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
-			n, err := r.stdin.Read(buf)
-			if err != nil {
-				if os.IsTimeout(err) {
-					continue // Check context and retry
-				}
-				// Stdin closed or error
-				select {
-				case errChan <- nil: // Signal end of input
-				case <-ctx.Done():
-				}
-				cancel()
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+// stdinLoop passes each line of stdin to lines without its line ending, and
+// closes lines at the end of input, after storing the read error, if any.
+func (r *InteractiveRunner) stdinLoop(ctx context.Context, lines chan<- string, readErr chan<- error) {
+	defer close(lines)
+	in := bufio.NewReader(r.stdin)
+	for {
+		line, err := in.ReadString('\n')
+		if line != "" {
+			select {
+			case lines <- strings.TrimRight(line, "\r\n"):
+			case <-ctx.Done():
 				return
 			}
-
-			if n > 0 {
-				input := string(buf[:n])
-				// Remove trailing newline
-				input = trimNewline(input)
-
-				// Try to parse as JSON for pretty printing
-				var jsonData interface{}
-				if err := json.Unmarshal([]byte(input), &jsonData); err == nil {
-					// Valid JSON, send formatted
-					prettyJSON, _ := json.MarshalIndent(jsonData, "", "  ")
-					if err := r.client.SendText(string(prettyJSON)); err != nil {
-						select {
-						case errChan <- fmt.Errorf("send error: %w", err):
-						case <-ctx.Done():
-						}
-						return
-					}
-				} else {
-					// Not JSON, send as-is
-					if err := r.client.SendText(input); err != nil {
-						select {
-						case errChan <- fmt.Errorf("send error: %w", err):
-						case <-ctx.Done():
-						}
-						return
-					}
-				}
-
-				msg := r.formatMessage([]byte(input), "SENT")
-				select {
-				case msgChan <- msg:
-				case <-ctx.Done():
-					return
-				}
+		}
+		if err != nil {
+			if err == io.EOF {
+				err = nil
 			}
+			readErr <- err
+			return
 		}
 	}
 }
@@ -235,15 +190,15 @@ func (r *InteractiveRunner) formatBinaryMessage(data []byte, prefix string) stri
 	}
 
 	// Show as hex dump for binary
-	hexStr := formatHex(data, 16)
+	hexStr := FormatHex(data, 16)
 	if timestamp != "" {
 		return fmt.Sprintf("[%s] %s (binary %d bytes):\n%s", timestamp, prefix, len(data), hexStr)
 	}
 	return fmt.Sprintf("%s (binary %d bytes):\n%s", prefix, len(data), hexStr)
 }
 
-// formatHex creates a hex dump string
-func formatHex(data []byte, bytesPerLine int) string {
+// FormatHex creates a hex dump string
+func FormatHex(data []byte, bytesPerLine int) string {
 	var result strings.Builder
 	result.Grow(len(data) * 4) // Pre-allocate
 
@@ -270,43 +225,7 @@ func formatHex(data []byte, bytesPerLine int) string {
 		hex := hexBuilder.String()
 		ascii := asciiBuilder.String()
 
-		// Pad hex to full width
-		for len(line) < bytesPerLine {
-			hex += "   "
-		}
-		result.WriteString(fmt.Sprintf("  %04x: %s|%s|\n", i, hex, ascii))
+		result.WriteString(fmt.Sprintf("  %04x: %-*s|%s|\n", i, bytesPerLine*3, hex, ascii))
 	}
 	return result.String()
-}
-
-// trimNewline removes trailing newline characters
-func trimNewline(s string) string {
-	for len(s) > 0 && (s[len(s)-1] == '\n' || s[len(s)-1] == '\r') {
-		s = s[:len(s)-1]
-	}
-	return s
-}
-
-// SendAndReceive runs a one-shot send and receive
-func (r *InteractiveRunner) SendAndReceive(ctx context.Context, data string) (string, error) {
-	// Send the data
-	if err := r.client.SendText(data); err != nil {
-		return "", fmt.Errorf("send failed: %w", err)
-	}
-
-	// Set a timeout for receiving response
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-
-	// Receive response
-	respData, msgType, err := r.client.Receive()
-	if err != nil {
-		return "", fmt.Errorf("receive failed: %w", err)
-	}
-
-	if msgType == MessageTypeText {
-		return string(respData), nil
-	}
-
-	return string(respData), fmt.Errorf("unexpected message type: %v", msgType)
 }

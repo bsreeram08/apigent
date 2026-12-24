@@ -20,7 +20,6 @@ import (
 	"github.com/bsreeram08/apigent/internal/protocols/graphql"
 	"github.com/bsreeram08/apigent/internal/protocols/grpc"
 	"github.com/bsreeram08/apigent/internal/protocols/sse"
-	"github.com/bsreeram08/apigent/internal/protocols/websocket"
 	"github.com/bsreeram08/apigent/internal/runner"
 	"github.com/bsreeram08/apigent/internal/storage"
 	"github.com/urfave/cli/v3"
@@ -184,7 +183,7 @@ The old command name gurl, and agentgurl, still work.`,
 			commands.CodegenCommand(db),
 			graphql.GraphQLCommand(db),
 			grpc.GRPCCommand(db),
-			websocket.WSCommand(db),
+			commands.WSCommand(),
 			sse.SSECommand(db),
 			commands.CookiesCommand(cookieProvider),
 			commands.MCPCommand(db, envStorage),

@@ -414,8 +414,45 @@ type toolEntry struct {
 	asked []string
 }
 
-// tools lists the exposed requests, sorted by name, with unique tool names.
-func (s *mcpServer) tools(ctx context.Context) ([]toolEntry, error) {
+// collectionCache reads each collection from the store once. Planning a
+// request looks its collection up, and every store lookup opens the
+// database: a listing of hundreds of requests must not do that for each.
+// It lives for one listing, so later changes are seen.
+type collectionCache struct {
+	storage.DB
+	found map[string]collectionLookup
+	raw   map[string]collectionLookup
+}
+
+type collectionLookup struct {
+	collection *types.Collection
+	err        error
+}
+
+func newCollectionCache(db storage.DB) *collectionCache {
+	return &collectionCache{DB: db, found: map[string]collectionLookup{}, raw: map[string]collectionLookup{}}
+}
+
+func (c *collectionCache) GetCollectionByName(name string) (*types.Collection, error) {
+	return lookupOnce(c.found, name, c.DB.GetCollectionByName)
+}
+
+func (c *collectionCache) GetRawCollectionByName(name string) (*types.Collection, error) {
+	return lookupOnce(c.raw, name, c.DB.GetRawCollectionByName)
+}
+
+func lookupOnce(cache map[string]collectionLookup, name string, get func(string) (*types.Collection, error)) (*types.Collection, error) {
+	l, ok := cache[name]
+	if !ok {
+		l.collection, l.err = get(name)
+		cache[name] = l
+	}
+	return l.collection, l.err
+}
+
+// tools lists the exposed requests, sorted by name, with unique tool names;
+// only the tool named only, when it is not empty.
+func (s *mcpServer) tools(ctx context.Context, only string) ([]toolEntry, error) {
 	reqs, err := s.db.ListRequests(&storage.ListOptions{Collection: s.collection})
 	if err != nil {
 		return nil, fmt.Errorf("listing saved requests: %w", err)
@@ -432,13 +469,19 @@ func (s *mcpServer) tools(ctx context.Context) ([]toolEntry, error) {
 	// Each store lookup opens the database, so look up the environment once
 	// and each collection's variables once per listing, not once per request.
 	scopes := map[string]resolve.Scopes{}
-	planner := runner.NewRunner(s.db, s.envStorage)
+	db := newCollectionCache(s.db)
+	planner := runner.NewRunner(db, s.envStorage)
 	used := map[string]bool{}
 	entries := make([]toolEntry, 0, len(reqs))
 	for _, req := range reqs {
+		// Every name counts, wanted or not: it decides the suffixes.
+		name := uniqueToolName(req.Name, used)
+		if only != "" && name != only {
+			continue
+		}
 		sc, ok := scopes[req.Collection]
 		if !ok {
-			sc = runner.ScopesFor(s.db, e, req.Collection, map[string]string{})
+			sc = runner.ScopesFor(db, e, req.Collection, map[string]string{})
 			scopes[req.Collection] = sc
 		}
 		args, asked := splitAsked(req, sc, fillable(ctx, planner, req, sc))
@@ -461,7 +504,7 @@ func (s *mcpServer) tools(ctx context.Context) ([]toolEntry, error) {
 		}
 		method := strings.ToUpper(req.Method)
 		entries = append(entries, toolEntry{req: req, asked: asked, tool: mcpTool{
-			Name:        uniqueToolName(req.Name, used),
+			Name:        name,
 			Title:       req.Name,
 			Description: desc,
 			InputSchema: schema,
@@ -531,7 +574,7 @@ func camelToSnake(name string) string {
 }
 
 func (s *mcpServer) listTools(ctx context.Context) (any, *rpcError) {
-	entries, err := s.tools(ctx)
+	entries, err := s.tools(ctx, "")
 	if err != nil {
 		return nil, &rpcError{Code: rpcInvalidParams, Message: err.Error()}
 	}
@@ -550,19 +593,14 @@ func (s *mcpServer) callTool(ctx context.Context, params json.RawMessage) (any, 
 	if err := json.Unmarshal(params, &p); err != nil || p.Name == "" {
 		return nil, &rpcError{Code: rpcInvalidParams, Message: "tools/call needs a tool name"}
 	}
-	entries, err := s.tools(ctx)
+	entries, err := s.tools(ctx, p.Name)
 	if err != nil {
 		return nil, &rpcError{Code: rpcInvalidParams, Message: err.Error()}
 	}
-	var entry *toolEntry
-	for i := range entries {
-		if entries[i].tool.Name == p.Name {
-			entry = &entries[i]
-		}
-	}
-	if entry == nil {
+	if len(entries) == 0 {
 		return nil, &rpcError{Code: rpcInvalidParams, Message: "unknown tool: " + p.Name}
 	}
+	entry := &entries[0]
 
 	allowed := map[string]bool{}
 	if props, ok := entry.tool.InputSchema["properties"].(map[string]any); ok {

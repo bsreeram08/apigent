@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"sync"
@@ -32,13 +33,17 @@ type ReconnectConfig struct {
 
 // Client wraps a WebSocket connection with gorilla/websocket
 type Client struct {
-	conn           *websocket.Conn
-	url            string
-	headers        http.Header
-	reconnect      ReconnectConfig
-	tlsConfig      *tls.Config
-	mu             sync.RWMutex
-	ioMu           sync.Mutex
+	conn      *websocket.Conn
+	url       string
+	headers   http.Header
+	reconnect ReconnectConfig
+	tlsConfig *tls.Config
+	mu        sync.RWMutex
+	// The connection allows one reader and one writer at a time, and both
+	// at once: waiting for a message must not hold up sending one.
+	readMu         sync.Mutex
+	writeMu        sync.Mutex
+	closing        bool // the close frame was sent; only its reply is awaited
 	closed         bool
 	messageHandler func([]byte, MessageType) // Optional handler for received messages
 }
@@ -168,8 +173,8 @@ func (c *Client) Send(msg []byte, msgType MessageType) error {
 	conn := c.conn
 	c.mu.RUnlock()
 
-	c.ioMu.Lock()
-	defer c.ioMu.Unlock()
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
 	return conn.WriteMessage(int(msgType), msg)
 }
 
@@ -184,8 +189,8 @@ func (c *Client) Receive() ([]byte, MessageType, error) {
 	conn := c.conn
 	c.mu.RUnlock()
 
-	c.ioMu.Lock()
-	defer c.ioMu.Unlock()
+	c.readMu.Lock()
+	defer c.readMu.Unlock()
 	msgType, data, err := conn.ReadMessage()
 	if err != nil {
 		return nil, 0, fmt.Errorf("failed to read message: %w", err)
@@ -220,16 +225,21 @@ func (c *Client) ReceiveMultiple(ctx context.Context) (<-chan Message, error) {
 			case <-ctx.Done():
 				return
 			default:
-				c.ioMu.Lock()
-				currentConn.SetReadDeadline(time.Now().Add(60 * time.Second))
+				c.readMu.Lock()
+				// Close sets its own, shorter deadline: don't extend it.
+				c.mu.RLock()
+				if !c.closing {
+					currentConn.SetReadDeadline(time.Now().Add(60 * time.Second))
+				}
+				c.mu.RUnlock()
 				msgType, data, err := currentConn.ReadMessage()
-				c.ioMu.Unlock()
+				c.readMu.Unlock()
 				if err != nil {
 					// Check if it's a close error
 					if websocket.IsUnexpectedCloseError(err, websocket.CloseGoingAway, websocket.CloseNormalClosure) {
 						// Try to reconnect if enabled
 						c.mu.RLock()
-						retryEnabled := c.reconnect.Enabled
+						retryEnabled := c.reconnect.Enabled && !c.closing
 						c.mu.RUnlock()
 
 						if retryEnabled {
@@ -278,60 +288,68 @@ func (c *Client) Ping() error {
 	conn := c.conn
 	c.mu.RUnlock()
 
-	c.ioMu.Lock()
-	defer c.ioMu.Unlock()
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
 	return conn.WriteMessage(websocket.PingMessage, nil)
 }
 
-// Close gracefully closes the WebSocket connection
-func (c *Client) Close() error {
-	c.mu.Lock()
-	if c.closed {
-		c.mu.Unlock()
-		return nil
-	}
+// closeWait is how long Close waits for the server's close frame.
+const closeWait = 5 * time.Second
 
-	if c.conn == nil {
-		c.closed = true
+// StartClose sends the close frame and leaves reading to the caller, who
+// gets the messages still on their way and then a close error. It returns
+// without waiting for a message being read. Close must still be called.
+func (c *Client) StartClose() error {
+	c.mu.Lock()
+	conn := c.conn
+	if conn == nil || c.closing || c.closed {
 		c.mu.Unlock()
 		return nil
 	}
+	c.closing = true
+	// On the network connection, which allows it during a read.
+	conn.NetConn().SetReadDeadline(time.Now().Add(closeWait))
 	c.mu.Unlock()
 
-	// Write close frame and wait for server response
-	c.ioMu.Lock()
-	err := c.conn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""))
-	if err != nil {
-		c.ioMu.Unlock()
-		// Try to close anyway
-		c.mu.Lock()
-		c.conn.Close()
-		c.closed = true
-		c.mu.Unlock()
+	// WriteControl may run alongside a write.
+	err := conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""), time.Now().Add(closeWait))
+	if err != nil && !errors.Is(err, websocket.ErrCloseSent) {
 		return fmt.Errorf("failed to send close frame: %w", err)
 	}
+	return nil
+}
 
-	// Wait for close frame from server - set a deadline
-	c.conn.SetReadDeadline(time.Now().Add(5 * time.Second))
-	// Read the close response from server (may be a close message or error)
-	for {
-		_, _, err := c.conn.ReadMessage()
-		if err != nil {
-			// If it's a close error, that's expected
-			if websocket.IsUnexpectedCloseError(err, websocket.CloseNormalClosure, websocket.CloseGoingAway) {
+// Close gracefully closes the WebSocket connection. A read in progress ends
+// with a close error.
+func (c *Client) Close() error {
+	err := c.StartClose()
+
+	c.mu.RLock()
+	conn, closed := c.conn, c.closed
+	c.mu.RUnlock()
+	if conn != nil && !closed && err == nil {
+		// Read up to the server's close frame, or the deadline.
+		c.readMu.Lock()
+		for {
+			if _, _, readErr := conn.ReadMessage(); readErr != nil {
 				break
 			}
-			// For other errors (including EOF on close), break
-			break
 		}
+		c.readMu.Unlock()
 	}
 
-	c.ioMu.Unlock()
-
 	c.mu.Lock()
-	err = c.conn.Close()
+	defer c.mu.Unlock()
+	if c.closed {
+		return nil
+	}
 	c.closed = true
-	c.mu.Unlock()
+	if conn == nil {
+		return nil
+	}
+	if closeErr := conn.Close(); err == nil {
+		err = closeErr
+	}
 	return err
 }
 
@@ -352,6 +370,7 @@ func (c *Client) Reconnect(ctx context.Context) error {
 	}
 	// Reconnect is allowed after Close() — reset closed flag
 	c.closed = false
+	c.closing = false
 	c.mu.Unlock()
 
 	return c.connectWithRetry(ctx, 0)
@@ -373,12 +392,20 @@ func (c *Client) NextReader() (MessageType, []byte, error) {
 	conn := c.conn
 	c.mu.RUnlock()
 
-	c.ioMu.Lock()
-	defer c.ioMu.Unlock()
+	c.readMu.Lock()
+	defer c.readMu.Unlock()
 	msgType, data, err := conn.ReadMessage()
 	if err != nil {
 		return 0, nil, fmt.Errorf("failed to read message: %w", err)
 	}
 
 	return MessageType(msgType), data, nil
+}
+
+// IsClosed reports whether err says that either side closed the connection
+// normally.
+func IsClosed(err error) bool {
+	var closeErr *websocket.CloseError
+	return errors.As(err, &closeErr) &&
+		(closeErr.Code == websocket.CloseNormalClosure || closeErr.Code == websocket.CloseGoingAway)
 }

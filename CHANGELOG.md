@@ -1,5 +1,19 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- `ws --json` (and agent mode) prints each received message as one JSON object: `{"ok","type","body"}`, or `body_base64` for content that is not UTF-8.
+
+### Fixed
+
+- `mcp` lists tools much faster when the library has many requests in collections, so clients no longer time out: it reads each collection once per listing instead of once per request. A tool call prepares only the tool it calls.
+- `ws` in interactive mode could not send anything until the server had sent a message, and could wait up to a minute to close.
+- `ws` ignored `--insecure`, `--cacert`, `--cert`, `--key` and `--server-name`.
+- `ws` hung when printing a binary message whose length was not a multiple of 16.
+- `ws` sends each line of input as its own message, exactly as typed. JSON was reformatted before, which could change large numbers, and piped lines could be merged into one message. At the end of input it closes the connection after printing the replies already on their way.
+
 ## [v0.9.10] - 2026-12-23
 
 ### Fixed
