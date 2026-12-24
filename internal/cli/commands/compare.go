@@ -64,6 +64,9 @@ func CompareCommand(db storage.DB, envStorage env.Store, runnerOpts ...runner.Op
 			if len(envNames) != 2 {
 				return cli.Exit("pass exactly two environments: --env a --env b", 2)
 			}
+			if err := checkTimeoutFlag(c); err != nil {
+				return err
+			}
 			ignore, err := ignorePathsOf(c.StringSlice("ignore"))
 			if err != nil {
 				return cli.Exit(err.Error(), 2)
@@ -72,11 +75,7 @@ func CompareCommand(db storage.DB, envStorage env.Store, runnerOpts ...runner.Op
 			if err != nil {
 				return fmt.Errorf("request not found: %s", name)
 			}
-			if timeout := c.String("timeout"); timeout != "" {
-				copy := *req
-				copy.Timeout = timeout
-				req = &copy
-			}
+			req = withTimeoutFlag(c, req)
 			envs := make([]*env.Environment, 2)
 			for i, envName := range envNames {
 				e, err := envStorage.GetEnvByName(envName)

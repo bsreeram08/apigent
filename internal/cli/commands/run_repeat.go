@@ -119,14 +119,7 @@ func executeRepeat(ctx context.Context, db storage.DB, envStorage env.Store, nam
 	if err := newProtectGuard(c, runEnv).check(req); err != nil {
 		return err
 	}
-	if timeoutStr := c.String("timeout"); timeoutStr != "" {
-		if _, err := time.ParseDuration(timeoutStr); err != nil {
-			return cli.Exit(fmt.Sprintf("invalid timeout format '%s': %v", timeoutStr, err), 2)
-		}
-		copy := *req
-		copy.Timeout = timeoutStr
-		req = &copy
-	}
+	req = withTimeoutFlag(c, req)
 	var asserts []assertions.Assertion
 	if flags := c.StringSlice("assert"); len(flags) > 0 {
 		if asserts, err = assertions.NewCLIParser().ParseSlice(flags); err != nil {

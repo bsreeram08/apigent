@@ -140,6 +140,9 @@ type Runner struct {
 	eval       *assertions.Evaluator
 	extractor  *extract.Extractor
 	auth       *auth.Registry
+	// defaultTimeout is for requests without their own; 0 means the
+	// client's default (30s).
+	defaultTimeout time.Duration
 	// jsonOutput, when set, decides whether collection run prints JSON.
 	jsonOutput func(*cli.Command) bool
 	// protectGuard checks a collection run against a protected environment.
@@ -172,6 +175,27 @@ func WithCookieJar(jar http.CookieJar) Option {
 	return func(r *Runner) {
 		r.client.Jar = jar
 	}
+}
+
+// WithDefaultTimeout sets the timeout of requests that have none of their
+// own. 0 keeps the client's default of 30s.
+func WithDefaultTimeout(d time.Duration) Option {
+	return func(r *Runner) {
+		r.defaultTimeout = d
+	}
+}
+
+// RequestTimeout is the timeout to send req with: its own, or else the
+// runner's default (see WithDefaultTimeout). 0 means the client's default.
+func (r *Runner) RequestTimeout(req *types.SavedRequest) (time.Duration, error) {
+	d, err := req.SavedTimeout()
+	if err != nil {
+		return 0, err
+	}
+	if d == 0 {
+		return r.defaultTimeout, nil
+	}
+	return d, nil
 }
 
 func NewRunner(db storage.DB, envStorage env.Store, opts ...Option) *Runner {
@@ -614,6 +638,14 @@ func (r *Runner) runRequestLifecycle(ctx context.Context, req *types.SavedReques
 		}
 	}
 
+	timeout, err := r.RequestTimeout(req)
+	if err != nil && !dryRun {
+		result.Error = err.Error()
+		result.FailurePhase = FailurePhaseRequestBuild
+		result.Duration = time.Since(start)
+		return execution
+	}
+
 	if req.PreScript != "" {
 		engine := scripting.NewEngine(nil)
 		engine.SetVariables(varValues(scopes))
@@ -679,14 +711,9 @@ func (r *Runner) runRequestLifecycle(ctx context.Context, req *types.SavedReques
 		return execution
 	}
 	clientReq := resolved.Request
+	clientReq.Timeout = timeout
 	execution.Request = &clientReq
 	execution.attempted = &clientReq
-
-	if effectiveReq.Timeout != "" {
-		if d, err := time.ParseDuration(effectiveReq.Timeout); err == nil && d > 0 {
-			clientReq.Timeout = d
-		}
-	}
 
 	resp, err := r.client.ExecuteWithContext(ctx, clientReq)
 	if err != nil {
