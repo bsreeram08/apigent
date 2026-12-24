@@ -26,6 +26,7 @@ apigent env create <name> [--var KEY=VALUE ...] [--secret KEY ...]
 |------|-------|---------|-------------|
 | `--var` | `-v` | none | Variable as `KEY=VALUE` (repeatable). `KEY=-` reads the value from stdin. |
 | `--secret` | `-s` | none | Mark a variable as secret by its key name (repeatable) |
+| `--protected` | | `false` | Protect the environment (see [protect](#protect)) |
 
 Aliases: `new`, `add`
 
@@ -60,10 +61,12 @@ Aliases: `use`, `activate`
 Delete an environment.
 
 ```bash
-apigent env delete <name>
+apigent env delete <name> [--yes]
 ```
 
-None.
+| Flag | Short | Default | Description |
+|------|-------|---------|-------------|
+| `--yes`, `--force` | `-y` | `false` | Delete without asking (it asks only on a terminal) |
 
 Aliases: `rm`, `remove`, `del`
 
@@ -110,6 +113,27 @@ apigent env unset <env> --var KEY [--var KEY ...]
 | Flag | Short | Default | Description |
 |------|-------|---------|-------------|
 | `--var` | `-v` | none | Variable key to remove (repeatable) |
+
+### protect
+
+Protect an environment such as production against mistakes.
+
+```bash
+apigent env protect <name> [--json]
+```
+
+- In agent mode, and so through `apigent mcp`, only GET, HEAD and OPTIONS requests may be sent to it. Any other request, `--persist`, `env set`, `env unset`, `env delete` and `exec` fail with exit code 2, and nothing is sent.
+- Otherwise, a request that changes data asks you to type the environment's name first. In scripts, pass `--confirm-env <name>`.
+
+This is a guardrail, not a security boundary: an agent with a shell can still edit files directly.
+
+### unprotect
+
+Remove the protection. Only a person at a terminal can do this, by typing the name.
+
+```bash
+apigent env unprotect <name> [--json]
+```
 
 ### import
 

@@ -14,6 +14,7 @@ One page per command, in alphabetical order. Every page has the same layout: syn
 | [`auth`]({{< relref "/cli/auth" >}}) | List auth handlers and their parameters |
 | [`codegen`]({{< relref "/cli/codegen" >}}) | Generate Go, Python, JavaScript or curl code from a request |
 | [`collection`]({{< relref "/cli/collection" >}}) | Manage collections, their variables, and collection runs |
+| [`compare`]({{< relref "/cli/compare" >}}) | Run a request in two environments and show the differences |
 | [`cookies`]({{< relref "/cli/cookies" >}}) | List, delete and clear stored cookies |
 | [`delete`]({{< relref "/cli/delete" >}}) | Remove a saved request |
 | [`detect`]({{< relref "/cli/detect" >}}) | Parse a curl command from stdin or a file |
@@ -25,12 +26,16 @@ One page per command, in alphabetical order. Every page has the same layout: syn
 | [`exec`]({{< relref "/cli/exec" >}}) | Run a command with an environment's variables injected |
 | [`export`]({{< relref "/cli/export" >}}) | Export requests to a file |
 | [`extract`]({{< relref "/cli/extract" >}}) | Test extraction rules against a sample response |
+| [`flow`]({{< relref "/cli/flow" >}}) | Run saved requests in order, passing values between them |
 | [`graphql`]({{< relref "/cli/graphql" >}}) | Execute a GraphQL query |
 | [`grpc`]({{< relref "/cli/grpc" >}}) | Execute a gRPC request |
 | [`history`]({{< relref "/cli/history" >}}) | Show execution history for a request |
 | [`import`]({{< relref "/cli/import" >}}) | Import from OpenAPI, Insomnia, Bruno, Postman, HAR or apigent exports |
 | [`init`]({{< relref "/cli/init" >}}) | Initialize a project (`.apigent/`) |
 | [`list`]({{< relref "/cli/list" >}}) | List saved requests |
+| [`mcp`]({{< relref "/cli/mcp" >}}) | Serve saved requests as MCP tools |
+| [`migrate`]({{< relref "/cli/migrate" >}}) | Move data and projects from gurl to apigent names |
+| [`mqtt`]({{< relref "/cli/mqtt" >}}) | Publish and subscribe to MQTT topics |
 | [`paste`]({{< relref "/cli/paste" >}}) | Copy a request as curl to the clipboard |
 | [`receive`]({{< relref "/cli/receive" >}}) | Decrypt a share bundle and import it |
 | [`rename`]({{< relref "/cli/rename" >}}) | Rename a saved request |

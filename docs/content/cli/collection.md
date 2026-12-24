@@ -39,6 +39,8 @@ apigent collection run <name> [flags]
 | `--reporter` | `-R` | none | Reporter(s): `junit`, `json`, `html`, `console` |
 | `--reporter-output` | `-O` | none | Output directory for reporter files |
 | `--ci` | | `false` | CI mode: treat skipped requests as failures (exit 1) |
+| `--confirm-env` | | none | Name of the [protected environment]({{< relref "/cli/env#protect" >}}), to send writes without being asked |
+| `--json` | `-j` | `false` | One JSON object for the run, with a line per request |
 
 Each execution is recorded. For every failed request, the id is printed on stderr: `[FAIL] failing: HTTP 500 (id: 51be33a5) — inspect with: apigent diag 51be33a5`. `--persist` and `--dry-run` cannot be used together.
 
@@ -112,6 +114,20 @@ apigent collection unset-var <collection> KEY
 None.
 
 Aliases: `unset`
+
+### redact
+
+Mask response values of every request in a collection in execution records, including requests added later. Without a rule, it lists the rules.
+
+```bash
+apigent collection redact <name> [RULE ...] [--remove RULE] [--json]
+apigent collection redact payments 'jsonpath:$.data.card.number' header:Set-Cookie
+```
+
+| Flag | Short | Default | Description |
+|------|-------|---------|-------------|
+| `--remove` | | none | Rule to remove (repeatable; refused in agent mode) |
+| `--json` | `-j` | `false` | JSON output |
 
 ### migrate
 

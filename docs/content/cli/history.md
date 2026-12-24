@@ -21,6 +21,31 @@ Each row shows the short id, status, duration, size and time, followed by the st
 | `--limit` | `-n`, `-l` | `10` | Number of entries to show (the newest) |
 | `--json` | `-j` | `false` | JSON output |
 
+## Subcommands
+
+### delete
+
+Delete execution records by id.
+
+```bash
+apigent history delete <id> [id...] [--json]
+```
+
+Aliases: `rm`
+
+### clear
+
+Delete every execution record of a request.
+
+```bash
+apigent history clear <request> [--yes] [--json]
+```
+
+| Flag | Short | Default | Description |
+|------|-------|---------|-------------|
+| `--yes`, `--force` | `-y` | `false` | Delete without asking |
+| `--json` | `-j` | `false` | JSON output |
+
 ## Aliases
 
 - `hist`

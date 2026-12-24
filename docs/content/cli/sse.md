@@ -54,6 +54,7 @@ apigent sse https://api.example.com/events -H 'Authorization:Bearer dev-token' -
 
 ## Related commands
 
+- [`apigent mqtt`]({{< relref "/cli/mqtt" >}}) - MQTT topics
 - [`apigent ws`]({{< relref "/cli/ws" >}}) - WebSocket connections
 - [`apigent grpc`]({{< relref "/cli/grpc" >}}) - gRPC requests
 - [`apigent graphql`]({{< relref "/cli/graphql" >}}) - GraphQL queries

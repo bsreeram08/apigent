@@ -14,4 +14,4 @@ Each guide covers one task end to end. Read them in order the first time; later,
 | [Collections & data-driven runs]({{< relref "/guides/collection-runner" >}}) | run a group of requests in order, feed CSV/JSON rows, produce CI reports |
 | [Diagnosing failures]({{< relref "/guides/diagnosing" >}}) | find out why a run failed and what changed since it last worked |
 | [Scripting & assertions]({{< relref "/guides/scripting" >}}) | check responses, or run JavaScript before and after a request |
-| [Other protocols]({{< relref "/guides/protocols" >}}) | call GraphQL, gRPC, WebSocket or SSE endpoints |
+| [Other protocols]({{< relref "/guides/protocols" >}}) | call GraphQL, gRPC, WebSocket, SSE or MQTT endpoints |

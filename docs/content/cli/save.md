@@ -16,13 +16,14 @@ apigent save --name <name> --curl "<curl command>"
 
 To parse a curl command from stdin, use [`apigent detect`]({{< relref "/cli/detect" >}}).
 
-The collection passed with `--collection` must already exist. In an interactive terminal apigent offers to create it; with `--no-input` (or `--json`/`--agent`) it fails and names the command to run: `collection "x" does not exist; create it first with 'apigent collection create x'`.
+The collection passed with `--collection` must already exist. In an interactive terminal apigent offers to create it; with `--no-input` (or `--json`/`--agent`) it fails and names the command to run: `collection "x" does not exist; create it first with 'apigent collection create x'`. Pass `--create-collection` to create it without being asked.
 
 ## Flags
 
 | Flag | Short | Default | Description |
 |------|-------|---------|-------------|
 | `--collection` | `-c` | none | Assign to a collection |
+| `--create-collection` | | `false` | Create the `--collection` if it does not exist |
 | `--folder` | `-F` | none | Assign to a folder (e.g., `api/v2/users`) |
 | `--tag` | `-t` | none | Add a tag (repeatable) |
 | `--format` | `-f` | `auto` | Output format preference: `auto`, `json`, `table` |
@@ -37,6 +38,9 @@ The collection passed with `--collection` must already exist. In an interactive 
 | `--post-script` | `--post` | none | Post-response script |
 | `--auth` | | none | Auth type: `basic`, `bearer`, `apikey`, `oauth1`, `oauth2`, `awsv4`, `digest`, `ntlm`, `none` |
 | `--auth-param` | | none | Auth parameter `KEY=VALUE` (repeatable) |
+| `--ask` | | none | Ask for this variable on every run, hidden, and never store it (repeatable; same as `{{NAME:ask}}`) |
+| `--redact` | | none | Mask a response value in records: `jsonpath:$.a.b` or `header:NAME` (repeatable) |
+| `--no-record-body` | | `false` | Keep response bodies out of execution records |
 
 ## Aliases
 
@@ -71,6 +75,16 @@ apigent save "login" '{{BASE_URL}}/auth/login' \
   --auth basic --auth-param username='{{USER}}' --auth-param password='{{PASSWORD}}' \
   --extract token=jsonpath:'$.token'
 ```
+
+### Ask for a secret on every run
+
+```bash
+apigent save "create service account" '{{BASE_URL}}/service-accounts' -X POST \
+  -H 'Authorization: Bearer {{ADMIN_TOKEN}}' \
+  --ask ADMIN_TOKEN --redact 'jsonpath:$.data.password'
+```
+
+`run` asks for `ADMIN_TOKEN` each time without echo, and never stores it. The returned password is printed once but masked in history, `diag`, `timeline` and `diff`.
 
 Use [`apigent auth info <type>`]({{< relref "/cli/auth" >}}) to see every parameter a handler accepts, and [`apigent extract`]({{< relref "/cli/extract" >}}) to test a rule against a sample response first.
 

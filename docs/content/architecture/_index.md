@@ -37,7 +37,7 @@ The database uses goleveldb (LevelDB port) for high-performance key-value storag
 │  TLS │ Timeouts │ Proxies │ Cookie Jar              │
 ├─────────────────────────────────────────────────────┤
 │              Protocol Handlers                       │
-│  HTTP │ GraphQL │ gRPC │ WebSocket │ SSE             │
+│  HTTP │ GraphQL │ gRPC │ WebSocket │ SSE │ MQTT      │
 ├─────────────────────────────────────────────────────┤
 │              Plugin System                           │
 │  Middleware │ Output │ Command │ Auth               │
@@ -57,7 +57,7 @@ The database uses goleveldb (LevelDB port) for high-performance key-value storag
 
 **HTTP Client Layer** - Wraps Go's net/http with TLS configuration, timeout handling, proxy support, and cookie jar management.
 
-**Protocol Handlers Layer** - Extends beyond HTTP to support GraphQL, gRPC, WebSocket, and Server-Sent Events. Each handler translates between protocol-specific formats and apigent's internal request/response model.
+**Protocol Handlers Layer** - Extends beyond HTTP to support GraphQL, gRPC, WebSocket, Server-Sent Events, and MQTT. Each handler translates between protocol-specific formats and apigent's internal request/response model.
 
 **Plugin System Layer** - Four plugin types: MiddlewarePlugin runs before/after requests, OutputPlugin formats responses, CommandPlugin adds new CLI commands, and AuthPlugin provides custom authentication handlers (added in v0.3.0). All plugins are discovered from `~/.config/apigent/plugins/`.
 

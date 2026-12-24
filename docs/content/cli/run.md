@@ -51,6 +51,10 @@ Pass that id to [`apigent diag`]({{< relref "/cli/diag" >}}). Execution records 
 | `--fail` | | `false` | Exit non-zero when the response status is not 2xx (the body is still printed) |
 | `--data` | `-d` | none | CSV or JSON data file for data-driven iteration |
 | `--json` | `-j` | `false` | One JSON object per execution (NDJSON for `--chain`/`--data`), nothing else on stdout |
+| `--pick` | | none | Print only this part of the response: `$.json.path` or `header:NAME` (repeatable). With `--json`, the object has `picked` instead of `body`. |
+| `--repeat` | | none | Send the request this many times (at most 10000) and print one summary |
+| `--concurrency` | | `1` | Requests in flight with `--repeat` (at most 50) |
+| `--confirm-env` | | none | Name of the [protected environment]({{< relref "/cli/env#protect" >}}), to send writes without being asked |
 
 `--persist` and `--dry-run` cannot be used together (exit code 2).
 
@@ -164,6 +168,19 @@ extracted persisted{environment,variables,collections[{name,variables}]}
 ```bash
 apigent run "create-user" --timeout 10s --assert "status=201"
 ```
+
+### Send a request many times
+
+```bash
+apigent run "get-user" --env staging --repeat 200 --concurrency 10 --json
+```
+
+```json
+{"request":"get-user","ok":true,"repeat":200,"concurrency":10,"succeeded":200,"failed":0,"statuses":{"200":200},
+ "duration_ms":{"min":12,"avg":31,"p50":28,"p95":64,"max":120},...}
+```
+
+It exits 1 when any run failed. `--assert` applies to each run, so `--assert status=429` checks that a rate limit works.
 
 ### Run a chained request
 
