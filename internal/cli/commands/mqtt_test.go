@@ -299,6 +299,29 @@ func TestMQTTSubPrintsMessages(t *testing.T) {
 	}
 }
 
+func TestMQTTMasksSecretsInTopics(t *testing.T) {
+	b := startBroker(t, nil, &fakeBroker{backlog: []*packets.PublishPacket{brokerMessage("d/"+mqttPass, "hi")}})
+	envs := mqttEnvs(t, b, false)
+	for _, args := range [][]string{
+		{"mqtt", "pub", "{{HOST}}", "-t", "d/{{MQTT_PASS}}", "-m", "x", "-q", "1"},
+		{"mqtt", "pub", "{{HOST}}", "-t", "d/{{MQTT_PASS}}", "-m", "x", "-q", "1", "--json"},
+		{"mqtt", "sub", "{{HOST}}", "-t", "d/{{MQTT_PASS}}", "-n", "1"},
+	} {
+		var err error
+		out := captureStdoutAndStderr(t, func() {
+			var stdout string
+			stdout, err = runMQTT(t, envs, args...)
+			os.Stdout.WriteString(stdout)
+		})
+		if err != nil || strings.Contains(out, mqttPass) || !strings.Contains(out, "d/"+redact.Mask) {
+			t.Errorf("%q: %v\n%s", args, err, out)
+		}
+	}
+	if got := b.messages(); len(got) != 2 || got[0].TopicName != "d/"+mqttPass {
+		t.Errorf("the broker must get the real topic, got %v", got)
+	}
+}
+
 func TestMQTTSubEnds(t *testing.T) {
 	one := []*packets.PublishPacket{brokerMessage("a", "1")}
 	for _, c := range []struct {
@@ -310,6 +333,7 @@ func TestMQTTSubEnds(t *testing.T) {
 		{"--for passes", &fakeBroker{backlog: one}, []string{"--for", "100ms"}, ""},
 		{"too few messages", &fakeBroker{backlog: one}, []string{"--for", "100ms", "-n", "2"}, "received 1 of 2 messages"},
 		{"refused", &fakeBroker{refuse: true}, []string{"--for", "5s"}, "refused the subscription"},
+		{"refused after enough messages", &fakeBroker{refuse: true, backlog: one}, []string{"--for", "5s", "-n", "1"}, "refused the subscription"},
 		{"connection lost", &fakeBroker{drop: true}, []string{"--for", "5s"}, "connection lost"},
 	} {
 		t.Run(c.name, func(t *testing.T) {

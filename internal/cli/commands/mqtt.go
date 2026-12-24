@@ -104,9 +104,9 @@ func mqttPubCommand(envStorage env.Store) *cli.Command {
 					QoS    byte   `json:"qos"`
 					Retain bool   `json:"retain,omitempty"`
 					Size   int    `json:"size_bytes"`
-				}{true, s.shown(topic), s.qos, c.Bool("retain"), len(payload)})
+				}{true, s.mask(topic), s.qos, c.Bool("retain"), len(payload)})
 			}
-			fmt.Printf("Published %d bytes to %s (QoS %d)\n", len(payload), topic, s.qos)
+			fmt.Printf("Published %d bytes to %s (QoS %d)\n", len(payload), s.mask(topic), s.qos)
 			return nil
 		}),
 	}
@@ -276,24 +276,20 @@ func fillTexts(ctx context.Context, c *cli.Command, e *env.Environment, texts ma
 	return filled, scopes, nil
 }
 
+// mask masks the session's secrets in text. Topics are always shown masked.
+func (s *mqttSession) mask(text string) string {
+	return redact.Replace(text, s.secrets)
+}
+
 // maskError masks the session's secrets in the message of err.
 func (s *mqttSession) maskError(err error) error {
 	if err == nil {
 		return nil
 	}
-	if masked := redact.Replace(err.Error(), s.secrets); masked != err.Error() {
+	if masked := s.mask(err.Error()); masked != err.Error() {
 		return errors.New(masked)
 	}
 	return err
-}
-
-// shown is received or filled text as it may be printed: masked in agent
-// mode, like the body of a run.
-func (s *mqttSession) shown(text string) string {
-	if agentMode(s.c) {
-		return redact.Replace(text, s.secrets)
-	}
-	return text
 }
 
 // subscribe prints messages until count of them came (0 for no limit),
@@ -308,7 +304,10 @@ func (s *mqttSession) subscribe(ctx context.Context, count int, limit time.Durat
 	subscribed := make(chan error, 1)
 	go func() { subscribed <- client.Subscribe(ctx, s.topics, s.qos) }()
 	var expired <-chan time.Time // starts once subscribed
-	received := 0
+	confirmed, received := false, 0
+	// Messages can come before the confirmation, which may still refuse a
+	// topic: enough messages are not a success until it came.
+	enough := func() bool { return count > 0 && received >= count }
 	end := func() error {
 		if received < count {
 			return fmt.Errorf("received %d of %d messages", received, count)
@@ -321,17 +320,23 @@ func (s *mqttSession) subscribe(ctx context.Context, count int, limit time.Durat
 			if err != nil {
 				return err
 			}
+			if confirmed = true; enough() {
+				return nil
+			}
 			if limit > 0 {
 				expired = time.After(limit)
 			}
 			if !jsonOutput(s.c) {
-				fmt.Fprintf(os.Stderr, "Subscribed to %s\n", strings.Join(s.topics, ", "))
+				fmt.Fprintf(os.Stderr, "Subscribed to %s\n", s.mask(strings.Join(s.topics, ", ")))
 			}
 		case m := <-client.Messages():
+			if enough() {
+				continue
+			}
 			if err := s.print(m); err != nil {
 				return err
 			}
-			if received++; received == count {
+			if received++; confirmed && enough() {
 				return nil
 			}
 		case err := <-client.Lost():
@@ -347,7 +352,10 @@ func (s *mqttSession) subscribe(ctx context.Context, count int, limit time.Durat
 // print writes one message: a JSON object per line in JSON mode, else the
 // topic and the payload.
 func (s *mqttSession) print(m mqtt.Message) error {
-	topic, payload := s.shown(m.Topic), []byte(s.shown(string(m.Payload)))
+	topic, payload := s.mask(m.Topic), m.Payload
+	if agentMode(s.c) { // as the body of a run
+		payload = []byte(s.mask(string(payload)))
+	}
 	if jsonOutput(s.c) {
 		return writeJSONLine(os.Stdout, struct {
 			OK       bool   `json:"ok"`
