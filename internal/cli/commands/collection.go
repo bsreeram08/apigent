@@ -376,7 +376,7 @@ func collectionUnsetVarCommand(db storage.DB) *cli.Command {
 func collectionRedactCommand(db storage.DB) *cli.Command {
 	return &cli.Command{
 		Name:  "redact",
-		Usage: "Mask response values (jsonpath:$.a, header:NAME) in every request; no rules: list them",
+		Usage: "Mask response values (jsonpath:$.a, header:NAME) in every request; no args: list",
 		UsageText: "apigent collection redact <collection> RULE [RULE...]\n" +
 			"   apigent collection redact payments 'jsonpath:$.data.card.number' header:Set-Cookie\n" +
 			"   apigent collection redact payments --remove header:Set-Cookie",
@@ -458,15 +458,15 @@ func collectionRedactCommand(db storage.DB) *cli.Command {
 func collectionMigrateCommand(db storage.DB) *cli.Command {
 	return &cli.Command{
 		Name:  "migrate",
-		Usage: "Migrate a DB-backed collection into project file storage",
+		Usage: "Copy a collection into project files",
 		Flags: []cli.Flag{
 			&cli.StringFlag{
 				Name:  "project-dir",
-				Usage: "Project root for .apigent file storage",
+				Usage: "Project root for file storage",
 			},
 			&cli.StringFlag{
 				Name:  "passphrase",
-				Usage: "Write collection secrets with passphrase-derived encryption",
+				Usage: "Encrypt collection secrets with a passphrase",
 			},
 		},
 		Action: func(ctx context.Context, c *cli.Command) error {
@@ -532,12 +532,12 @@ func collectionUnlockCommand(db storage.DB) *cli.Command {
 func collectionExportCommand(db storage.DB) *cli.Command {
 	return &cli.Command{
 		Name:  "export",
-		Usage: "Export a collection with passphrase-encrypted secrets",
+		Usage: "Export with passphrase-encrypted secrets",
 		Flags: []cli.Flag{
 			&cli.StringFlag{
 				Name:    "output",
 				Aliases: []string{"o"},
-				Usage:   "Output file (default: stdout)",
+				Usage:   "Output file",
 			},
 			&cli.StringFlag{
 				Name:  "passphrase",
@@ -599,7 +599,7 @@ func collectionExportCommand(db storage.DB) *cli.Command {
 func collectionImportCommand(db storage.DB) *cli.Command {
 	return &cli.Command{
 		Name:  "import",
-		Usage: "Import a collection export, collection directory, or .env variables",
+		Usage: "Import a collection export or directory, or a .env file",
 		Flags: []cli.Flag{
 			&cli.BoolFlag{
 				Name:    "force",
@@ -866,7 +866,7 @@ func collectionRemoveCommand(db storage.DB) *cli.Command {
 	return &cli.Command{
 		Name:    "remove",
 		Aliases: []string{"rm"},
-		Usage:   "Remove a collection label and keep its requests",
+		Usage:   "Remove a collection, keep its requests",
 		Action: func(ctx context.Context, c *cli.Command) error {
 			args := c.Args()
 			if args.Len() < 1 {

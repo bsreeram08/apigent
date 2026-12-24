@@ -15,7 +15,7 @@ func InitCommand() *cli.Command {
 		Flags: []cli.Flag{
 			&cli.StringFlag{
 				Name:  "project-dir",
-				Usage: "Project root for .apigent file storage",
+				Usage: "Project root for file storage",
 			},
 		},
 		Action: func(ctx context.Context, c *cli.Command) error {

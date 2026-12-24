@@ -22,7 +22,7 @@ import (
 func CompareCommand(db storage.DB, envStorage env.Store, runnerOpts ...runner.Option) *cli.Command {
 	return &cli.Command{
 		Name:  "compare",
-		Usage: "Run a request in two environments; print only the differences",
+		Usage: "Run a request in two environments and diff the results",
 		UsageText: "apigent compare <name> --env beta --env prod [--ignore '$.id' ...]\n" +
 			"   Changes say what b (the second --env) has instead of a.",
 		Flags: []cli.Flag{
@@ -46,7 +46,7 @@ func CompareCommand(db storage.DB, envStorage env.Store, runnerOpts ...runner.Op
 			},
 			&cli.StringFlag{
 				Name:  "timeout",
-				Usage: "Request timeout (e.g. 5s)",
+				Usage: "Request timeout, e.g. 5s",
 			},
 			confirmEnvFlagDef(),
 			&cli.BoolFlag{

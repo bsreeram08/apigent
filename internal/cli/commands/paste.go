@@ -20,7 +20,7 @@ func PasteCommand(db storage.DB) *cli.Command {
 		Flags: []cli.Flag{
 			&cli.BoolFlag{
 				Name:  "reveal",
-				Usage: "Include secret header and auth values instead of masking them",
+				Usage: "Include secret header and auth values",
 			},
 		},
 		Action: func(ctx context.Context, c *cli.Command) error {

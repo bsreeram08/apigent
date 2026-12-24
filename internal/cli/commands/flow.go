@@ -28,7 +28,7 @@ import (
 func FlowCommand(db storage.DB, envStorage env.Store, runnerOpts ...runner.Option) *cli.Command {
 	return &cli.Command{
 		Name:  "flow",
-		Usage: "Run saved requests in order; vars use earlier steps' {{STEP.status}}, {{STEP.header.NAME}}, {{STEP.body[.PATH]}}",
+		Usage: "Run saved requests in order; vars use {{STEP.status}}, {{STEP.header.NAME}}, {{STEP.body[.PATH]}}",
 		Commands: []*cli.Command{
 			{
 				Name:      "run",
@@ -39,7 +39,7 @@ func FlowCommand(db storage.DB, envStorage env.Store, runnerOpts ...runner.Optio
 					&cli.StringSliceFlag{Name: "var", Aliases: []string{"v"}, Usage: "Variable (key=value)"},
 					&cli.StringFlag{Name: "until", Usage: "Stop after this step"},
 					&cli.BoolFlag{Name: "dry-run", Usage: "Check only; send nothing"},
-					&cli.StringFlag{Name: "timeout", Usage: "Request timeout (e.g. 5s)"},
+					&cli.StringFlag{Name: "timeout", Usage: "Request timeout, e.g. 5s"},
 					confirmEnvFlagDef(),
 					&cli.BoolFlag{Name: "json", Aliases: []string{"j"}, Usage: "JSON output"},
 				},

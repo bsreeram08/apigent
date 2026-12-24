@@ -17,7 +17,7 @@ func authConfigFlags() []cli.Flag {
 		},
 		&cli.StringSliceFlag{
 			Name:  "auth-param",
-			Usage: "Auth parameter KEY=VALUE (repeatable)",
+			Usage: "Auth KEY=VALUE (repeatable)",
 		},
 	}
 }

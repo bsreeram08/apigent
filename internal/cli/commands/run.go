@@ -76,7 +76,7 @@ func RunCommand(db storage.DB, envStorage env.Store, runnerOpts ...runner.Option
 			},
 			&cli.StringFlag{
 				Name:  "timeout",
-				Usage: "Request timeout (e.g. 5s)",
+				Usage: "Request timeout, e.g. 5s",
 			},
 			&cli.BoolFlag{
 				Name:    "chain",
@@ -85,7 +85,7 @@ func RunCommand(db storage.DB, envStorage env.Store, runnerOpts ...runner.Option
 			},
 			&cli.BoolFlag{
 				Name:  "persist",
-				Usage: "Write extracted/script variables back to their origin",
+				Usage: "Save extracted/script variables",
 			},
 			&cli.BoolFlag{
 				Name:  "dry-run",
@@ -103,12 +103,12 @@ func RunCommand(db storage.DB, envStorage env.Store, runnerOpts ...runner.Option
 			&cli.StringFlag{
 				Name:    "data",
 				Aliases: []string{"d"},
-				Usage:   "CSV or JSON data file: one run per row",
+				Usage:   "CSV or JSON file: one run per row",
 			},
 			&cli.BoolFlag{
 				Name:    "json",
 				Aliases: []string{"j"},
-				Usage:   "JSON object per execution (NDJSON for --chain/--data), nothing else on stdout",
+				Usage:   "JSON object per execution (NDJSON for --chain/--data)",
 			},
 			&cli.StringSliceFlag{
 				Name:  pickFlag,

@@ -31,20 +31,20 @@ const diagBodyLimit = 4096
 func DiagCommand(db storage.DB, envs env.Store) *cli.Command {
 	return &cli.Command{
 		Name:      "diag",
-		Usage:     "Inspect one execution: request, variables, response, changes since last success",
+		Usage:     "Inspect one execution and what changed since the last success",
 		ArgsUsage: "<id>",
 		Flags: []cli.Flag{
 			&cli.StringFlag{
 				Name:  "id",
-				Usage: "Execution id or unique prefix (as printed by run and history)",
+				Usage: "Execution id or unique prefix",
 			},
 			&cli.BoolFlag{
 				Name:  "full",
-				Usage: "Print the whole response body instead of the first 4KB",
+				Usage: "Whole response body, not the first 4KB",
 			},
 			&cli.BoolFlag{
 				Name:  "json",
-				Usage: "Print the execution record and comparison as JSON",
+				Usage: "JSON output",
 			},
 		},
 		Action: jsonAction(func(ctx context.Context, c *cli.Command) error {

@@ -31,7 +31,7 @@ func GraphQLCommand(db storage.DB) *cli.Command {
 			&cli.StringFlag{
 				Name:    "vars",
 				Aliases: []string{"v"},
-				Usage:   "JSON object with query variables (e.g., '{\"limit\": 10}')",
+				Usage:   "Query variables as a JSON object",
 			},
 			&cli.StringFlag{
 				Name:    "operation-name",

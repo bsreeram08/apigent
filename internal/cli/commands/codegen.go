@@ -20,17 +20,17 @@ func CodegenCommand(db storage.DB) *cli.Command {
 			&cli.StringFlag{
 				Name:     "lang",
 				Aliases:  []string{"l"},
-				Usage:    "Language to generate: go, python, javascript, curl",
+				Usage:    "go, python, javascript or curl",
 				Required: true,
 			},
 			&cli.BoolFlag{
 				Name:    "clipboard",
 				Aliases: []string{"c"},
-				Usage:   "Copy output to clipboard instead of printing to stdout",
+				Usage:   "Copy to clipboard instead of printing",
 			},
 			&cli.BoolFlag{
 				Name:  "reveal",
-				Usage: "Include secret header and auth values (Authorization stays a placeholder)",
+				Usage: "Include secret values (Authorization stays a placeholder)",
 			},
 		},
 		Action: func(ctx context.Context, c *cli.Command) error {

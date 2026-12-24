@@ -1,5 +1,24 @@
 # Changelog
 
+## [v0.9.11] - 2026-12-24
+
+### Added
+
+- `mqtt pub` and `mqtt sub` publish and subscribe on an MQTT 3.1.1 broker over `mqtt://`, `mqtts://`, `ws://` or `wss://`, with QoS 0-2, retained messages, client certificates and `--json`. The broker, topics, message, client ID and credentials take `{{placeholders}}` from the environment and `--var`; secrets are masked in errors, and in received messages in agent mode. `sub` stops at `--count` or `--for`; agent mode needs `--for`. Publishing with a protected environment asks for confirmation and is refused in agent mode.
+- `ws --json` (and agent mode) prints each received message as one JSON object: `{"ok","type","body"}`, or `body_base64` for content that is not UTF-8.
+
+### Changed
+
+- Shorter help for many flags, to keep `apigent docs --json` under its 32KB budget.
+
+### Fixed
+
+- `mcp` lists tools much faster when the library has many requests in collections, so clients no longer time out: it reads each collection once per listing instead of once per request. A tool call prepares only the tool it calls.
+- `ws` in interactive mode could not send anything until the server had sent a message, and could wait up to a minute to close.
+- `ws` ignored `--insecure`, `--cacert`, `--cert`, `--key` and `--server-name`.
+- `ws` hung when printing a binary message whose length was not a multiple of 16.
+- `ws` sends each line of input as its own message, exactly as typed. JSON was reformatted before, which could change large numbers, and piped lines could be merged into one message. At the end of input it closes the connection after printing the replies already on their way.
+
 ## [v0.9.10] - 2026-12-23
 
 ### Fixed

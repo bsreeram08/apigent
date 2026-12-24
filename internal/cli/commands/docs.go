@@ -16,7 +16,7 @@ import (
 func DocsCommand() *cli.Command {
 	return &cli.Command{
 		Name:      "docs",
-		Usage:     "Print a compact reference of every command, flag and concept (start here, agents)",
+		Usage:     "Reference of every command, flag and concept (start here, agents)",
 		ArgsUsage: "[command [subcommand]]",
 		Flags: []cli.Flag{
 			&cli.BoolFlag{
@@ -115,14 +115,18 @@ func docFlags(flags []cli.Flag) []docFlag {
 		flag := docFlag{Name: names[0], Aliases: names[1:]}
 		if d, ok := f.(cli.DocGenerationFlag); ok {
 			flag.Usage = d.GetUsage()
+			if flag.Name == "json" && flag.Usage == "JSON output" {
+				flag.Usage = "" // on most commands; the name says it
+			}
 			if d.TakesValue() {
 				flag.Type = d.TypeName()
 				if m, ok := f.(cli.DocGenerationMultiValueFlag); ok && m.IsMultiValueFlag() {
 					flag.Type = "[]" + flag.Type
+					flag.Usage = strings.Replace(flag.Usage, " (repeatable)", "", 1) // [] says so
 				}
 				// Only this command's flags are parsed, so the value of any
 				// other flag is its default.
-				if def := d.GetValue(); def != "" && def != "0" && def != `""` && def != "[]" {
+				if def := d.GetValue(); def != "" && def != "0" && def != "0s" && def != `""` && def != "[]" {
 					flag.Default = strings.Trim(def, `"`)
 				}
 			}

@@ -289,7 +289,11 @@ apigent graphql https://api.example.com/graphql --query '{ me { id } }'
 apigent grpc localhost:50051 --list
 apigent ws wss://echo.example.com --send '{"ping":1}'
 apigent sse https://api.example.com/events --event update
+apigent mqtt pub mqtts://broker.example.com -t devices/42/cmd -m '{"op":"ping"}' -u '{{MQTT_USER}}' -P '{{MQTT_PASSWORD}}'
+apigent mqtt sub mqtts://broker.example.com -t 'devices/+/status' --count 1 --for 30s
 ```
+
+`mqtt` fills `{{placeholders}}` in the broker, topic, message and credentials from the environment (`--env`, else the active one) and `--var`, so credentials stay out of the command line. It speaks MQTT 3.1.1 over `mqtt://`, `mqtts://`, `ws://` and `wss://`.
 
 Authentication is saved with the request: `--auth basic|bearer|apikey|oauth1|oauth2|awsv4|digest|ntlm` plus repeated `--auth-param KEY=VALUE`. Run `apigent auth list` and `apigent auth info <type>` for the parameters.
 
@@ -401,6 +405,7 @@ This is a guardrail against mistakes, not a security boundary: an agent with a s
 | `share` / `receive` | Encrypt requests to someone's public key (`github:<user>`, SSH, age) and import them |
 | `paste` | Copy a request as curl to the clipboard |
 | `graphql` / `grpc` / `ws` / `sse` | GraphQL, gRPC, WebSocket and Server-Sent Events |
+| `mqtt pub` / `mqtt sub` | Publish and subscribe to MQTT topics |
 | `cookies` | Manage stored cookies |
 | `shell` | Interactive shell |
 | `mcp` | Serve saved requests as MCP tools over stdio |

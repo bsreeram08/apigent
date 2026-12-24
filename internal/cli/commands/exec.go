@@ -25,7 +25,7 @@ func ExecCommand(db env.Store) *cli.Command {
 	stopAtCommand := 1
 	return &cli.Command{
 		Name:  "exec",
-		Usage: "Run a command with environment variables injected (values are never printed)",
+		Usage: "Run a command with the environment's variables injected",
 		UsageText: "apigent exec [--env NAME] [--var KEY=VALUE ...] -- <command> [args...]\n\n" +
 			"   apigent exec --env prod -- sh -c 'curl -H \"Authorization: Bearer $API_KEY\" \"$BASE_URL/v1/charges\"'",
 		StopOnNthArg: &stopAtCommand,
@@ -38,7 +38,7 @@ func ExecCommand(db env.Store) *cli.Command {
 			&cli.StringSliceFlag{
 				Name:    "var",
 				Aliases: []string{"v"},
-				Usage:   "Override variable in KEY=VALUE format (can repeat)",
+				Usage:   "KEY=VALUE override (repeatable)",
 			},
 		},
 		Action: func(ctx context.Context, c *cli.Command) error {

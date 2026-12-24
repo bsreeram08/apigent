@@ -38,7 +38,7 @@ func GlobalFlags() []cli.Flag {
 		},
 		&cli.BoolFlag{
 			Name:  noInputFlag,
-			Usage: "Never prompt; fail naming what to pass (or " + NoInputEnvVar + "=1)",
+			Usage: "Never prompt; name what to pass (or " + NoInputEnvVar + "=1)",
 		},
 	}
 }
