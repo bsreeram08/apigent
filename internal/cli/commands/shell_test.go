@@ -3,6 +3,7 @@ package commands
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -73,7 +74,7 @@ func TestShellSessionNewSaveAndOpen(t *testing.T) {
 	}
 
 	for _, step := range steps {
-		if _, err := session.executeLine(step); err != nil {
+		if _, err := session.executeLine(context.Background(), step); err != nil {
 			t.Fatalf("step %q failed: %v", step, err)
 		}
 	}
@@ -106,11 +107,11 @@ func TestShellSessionDirtyQuitRequiresForce(t *testing.T) {
 	db := newMockDB()
 	session := newShellSession(db, nil, strings.NewReader(""), &bytes.Buffer{}, "auto")
 
-	if _, err := session.executeLine("new draft"); err != nil {
+	if _, err := session.executeLine(context.Background(), "new draft"); err != nil {
 		t.Fatalf("new draft failed: %v", err)
 	}
 
-	shouldExit, err := session.executeLine("quit")
+	shouldExit, err := session.executeLine(context.Background(), "quit")
 	if err == nil {
 		t.Fatal("expected unsaved changes error")
 	}
@@ -174,7 +175,7 @@ func TestShellResolveForSendReportsMissingAuthParams(t *testing.T) {
 func TestShellSessionUnknownCommandSuggestsHelp(t *testing.T) {
 	session := newShellSession(newMockDB(), nil, strings.NewReader(""), &bytes.Buffer{}, "auto")
 
-	_, err := session.executeLine("snd")
+	_, err := session.executeLine(context.Background(), "snd")
 	if err == nil {
 		t.Fatal("expected unknown command error")
 	}
@@ -187,7 +188,7 @@ func TestShellSessionHelpTopic(t *testing.T) {
 	out := &bytes.Buffer{}
 	session := newShellSession(newMockDB(), nil, strings.NewReader(""), out, "auto")
 
-	if _, err := session.executeLine("help send"); err != nil {
+	if _, err := session.executeLine(context.Background(), "help send"); err != nil {
 		t.Fatalf("help send failed: %v", err)
 	}
 	if !strings.Contains(out.String(), "usage: send [key=value ...]") {
@@ -323,11 +324,11 @@ func TestShellSendRecordsEveryAttempt(t *testing.T) {
 	session := newShellSession(db, nil, strings.NewReader(""), &bytes.Buffer{}, "auto")
 	session.current, session.persisted = req, true
 
-	if err := session.handleSend(""); err != nil {
+	if err := session.handleSend(context.Background(), ""); err != nil {
 		t.Fatalf("send: %v", err)
 	}
 	req.URL = closedURL
-	if err := session.handleSend(""); err == nil {
+	if err := session.handleSend(context.Background(), ""); err == nil {
 		t.Fatal("expected a transport error")
 	}
 
@@ -343,5 +344,25 @@ func TestShellSendRecordsEveryAttempt(t *testing.T) {
 	}
 	if history[1].StatusCode != http.StatusTeapot || history[1].FailurePhase != runner.FailurePhaseStatus {
 		t.Errorf("non-2xx not recorded: %+v", history[1])
+	}
+}
+
+func TestShellSetTimeoutWantsAPositiveDuration(t *testing.T) {
+	session := newShellSession(newMockDB(), nil, strings.NewReader(""), &bytes.Buffer{}, "auto")
+	for _, line := range []string{"new r", "set timeout 5s"} {
+		if _, err := session.executeLine(context.Background(), line); err != nil {
+			t.Fatalf("%s: %v", line, err)
+		}
+	}
+	for _, value := range []string{"0s", "-1s", "soon"} {
+		if _, err := session.executeLine(context.Background(), "set timeout "+value); err == nil || !strings.Contains(err.Error(), "positive duration") {
+			t.Errorf("set timeout %s: want an error, got %v", value, err)
+		}
+	}
+	if session.current.Timeout != "5s" {
+		t.Errorf("a rejected value replaced the timeout: %q", session.current.Timeout)
+	}
+	if _, err := session.executeLine(context.Background(), "set timeout"); err != nil || session.current.Timeout != "" {
+		t.Errorf("set timeout without a value should clear it: %q, %v", session.current.Timeout, err)
 	}
 }

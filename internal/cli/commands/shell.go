@@ -16,6 +16,7 @@ import (
 
 	"github.com/bsreeram08/apigent/internal/client"
 	"github.com/bsreeram08/apigent/internal/env"
+	"github.com/bsreeram08/apigent/internal/interrupt"
 	"github.com/bsreeram08/apigent/internal/resolve"
 	"github.com/bsreeram08/apigent/internal/runner"
 	"github.com/bsreeram08/apigent/internal/storage"
@@ -39,6 +40,7 @@ type shellSession struct {
 	dirty         bool
 	activeEnvName string
 	outputFormat  string
+	runner        *runner.Runner // decides the timeout of a send
 }
 
 type shellHistory struct {
@@ -109,7 +111,9 @@ var shellHelpTopics = []shellCommandHelp{
 	{Name: "quit", Usage: "quit", Summary: "Exit the shell", Examples: []string{"quit"}},
 }
 
-func ShellCommand(db storage.DB, envStorage env.Store) *cli.Command {
+// ShellCommand creates the shell command. Of runnerOpts, the shell uses
+// runner.WithDefaultTimeout.
+func ShellCommand(db storage.DB, envStorage env.Store, runnerOpts ...runner.Option) *cli.Command {
 	return &cli.Command{
 		Name:    "shell",
 		Aliases: []string{"sh", "repl"},
@@ -139,6 +143,7 @@ executing requests without fullscreen keybindings or terminal key conflicts.`,
 				return cli.Exit("apigent shell is interactive and cannot run with --no-input or --agent; use apigent run <name> instead", 2)
 			}
 			session := newShellSession(db, envStorage, os.Stdin, os.Stdout, c.String("format"))
+			session.runner = runner.NewRunner(db, envStorage, runnerOpts...)
 
 			if envName := strings.TrimSpace(c.String("env")); envName != "" {
 				if err := session.useEnv(envName); err != nil {
@@ -165,6 +170,7 @@ func newShellSession(db storage.DB, envStorage env.Store, in io.Reader, out io.W
 		out:          out,
 		outputFormat: strings.TrimSpace(outputFormat),
 		history:      &shellHistory{max: 100},
+		runner:       runner.NewRunner(db, envStorage),
 	}
 
 	if file, ok := in.(*os.File); ok {
@@ -211,7 +217,7 @@ func (s *shellSession) Run(ctx context.Context) error {
 		line = strings.TrimSpace(line)
 		if line != "" {
 			s.refreshCurrentFromFileChanges(watcher)
-			shouldExit, execErr := s.executeLine(line)
+			shouldExit, execErr := s.executeLine(ctx, line)
 			if execErr != nil {
 				fmt.Fprintf(s.out, "error: %v\n", execErr)
 			}
@@ -301,7 +307,7 @@ func (s *shellSession) readLine(prompt string, recordHistory bool) (string, erro
 	return strings.TrimRight(line, "\r\n"), err
 }
 
-func (s *shellSession) executeLine(line string) (bool, error) {
+func (s *shellSession) executeLine(ctx context.Context, line string) (bool, error) {
 	command, rest := splitCommand(line)
 	if command == "" {
 		return false, nil
@@ -354,7 +360,7 @@ func (s *shellSession) executeLine(line string) (bool, error) {
 	case "save":
 		return false, s.handleSave(rest)
 	case "send", "run":
-		return false, s.handleSend(rest)
+		return false, s.handleSend(ctx, rest)
 	default:
 		return false, errors.New(s.unknownCommandMessage(command))
 	}
@@ -615,8 +621,8 @@ func (s *shellSession) handleSet(rest string) error {
 	case "timeout":
 		value = strings.TrimSpace(value)
 		if value != "" {
-			if _, err := time.ParseDuration(value); err != nil {
-				return fmt.Errorf("invalid timeout format %q: %w", value, err)
+			if _, err := types.ParseTimeout(value); err != nil {
+				return fmt.Errorf("timeout %w", err)
 			}
 		}
 		req.Timeout = value
@@ -880,7 +886,7 @@ func (s *shellSession) handleSave(name string) error {
 	return nil
 }
 
-func (s *shellSession) handleSend(rest string) error {
+func (s *shellSession) handleSend(ctx context.Context, rest string) error {
 	req, err := s.requireCurrent()
 	if err != nil {
 		return err
@@ -908,7 +914,7 @@ func (s *shellSession) handleSend(rest string) error {
 	}
 
 	start := time.Now()
-	resp, err := client.Execute(clientReq)
+	resp, err := s.execute(ctx, clientReq)
 	if err != nil {
 		attempt.Error = fmt.Sprintf("request failed: %v", err)
 		attempt.FailurePhase = runner.FailurePhaseHTTP
@@ -947,6 +953,36 @@ func (s *shellSession) handleSend(rest string) error {
 	fmt.Fprintln(s.out)
 
 	return nil
+}
+
+// execute sends req. Ctrl-C stops this request only: the session, and later
+// sends, go on.
+func (s *shellSession) execute(ctx context.Context, req client.Request) (client.Response, error) {
+	// Only an interrupt stops the request; SIGTERM ends the session after it.
+	ctx, stop := interrupt.Scope(context.WithoutCancel(ctx))
+	defer stop()
+
+	// The prompt's raw mode turns Ctrl-C into a byte nobody reads during a
+	// send; the terminal's normal mode makes it a signal again.
+	if s.terminalState != nil {
+		if err := term.Restore(int(s.inFile.Fd()), s.terminalState); err != nil {
+			return client.Response{}, fmt.Errorf("leaving the prompt's terminal mode: %w", err)
+		}
+		defer func() {
+			if _, rawErr := term.MakeRaw(int(s.inFile.Fd())); rawErr != nil {
+				fmt.Fprintf(s.out, "warning: could not restore the prompt's terminal mode: %v\n", rawErr)
+			}
+		}()
+	}
+
+	resp, err := client.ExecuteWithContext(ctx, req)
+	if errors.Is(err, context.Canceled) && ctx.Err() != nil {
+		if s.terminalState != nil {
+			fmt.Fprintln(s.out) // the terminal echoed ^C
+		}
+		return resp, errors.New("interrupted")
+	}
+	return resp, err
 }
 
 func (s *shellSession) promptForMissingVars(vars map[string]string, missing []string) error {
@@ -1083,13 +1119,11 @@ func (s *shellSession) resolveAttempt(req *types.SavedRequest, overrides map[str
 	}
 
 	clientReq := resolved.Request
-	if execReq.Timeout != "" {
-		timeout, err := time.ParseDuration(execReq.Timeout)
-		if err != nil {
-			return client.Request{}, scopes, fmt.Errorf("invalid timeout %q: %w", execReq.Timeout, err)
-		}
-		clientReq.Timeout = timeout
+	timeout, err := s.runner.RequestTimeout(execReq)
+	if err != nil {
+		return client.Request{}, scopes, err
 	}
+	clientReq.Timeout = timeout
 	return clientReq, scopes, nil
 }
 

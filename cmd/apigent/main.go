@@ -6,14 +6,13 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/signal"
 	"strings"
-	"syscall"
 
 	"github.com/bsreeram08/apigent/internal/cli/commands"
 	"github.com/bsreeram08/apigent/internal/client"
 	"github.com/bsreeram08/apigent/internal/cookies"
 	"github.com/bsreeram08/apigent/internal/env"
+	"github.com/bsreeram08/apigent/internal/interrupt"
 	"github.com/bsreeram08/apigent/internal/plugins"
 	"github.com/bsreeram08/apigent/internal/plugins/builtins"
 	"github.com/bsreeram08/apigent/internal/project"
@@ -121,7 +120,7 @@ func run() error {
 	}
 
 	// Set up signal handling for graceful shutdown
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	ctx, stop := interrupt.NotifyContext(context.Background())
 	defer stop()
 
 	return app.Run(ctx, args)
@@ -179,7 +178,7 @@ The old command name gurl, and agentgurl, still work.`,
 			commands.CollectionCommand(db, envStorage, runnerOpts...),
 			commands.SequenceCommand(db),
 			commands.UpdateCommand(),
-			commands.ShellCommand(db, envStorage),
+			commands.ShellCommand(db, envStorage, runnerOpts...),
 			commands.CodegenCommand(db),
 			graphql.GraphQLCommand(db),
 			grpc.GRPCCommand(db),
