@@ -50,7 +50,7 @@ func ShowCommand(db storage.DB) *cli.Command {
 			},
 			&cli.BoolFlag{
 				Name:  "reveal",
-				Usage: "Show secret header and auth values instead of masking them",
+				Usage: "Show secret header and auth values",
 			},
 		},
 		Action: jsonAction(func(ctx context.Context, c *cli.Command) error {

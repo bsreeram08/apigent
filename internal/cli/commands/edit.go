@@ -84,7 +84,7 @@ func EditCommand(db storage.DB) *cli.Command {
 			},
 			&cli.StringSliceFlag{
 				Name:  "extract",
-				Usage: "Add or replace an extraction rule (as save --extract)",
+				Usage: "Add or replace a rule, as save --extract",
 			},
 			&cli.StringSliceFlag{
 				Name:  "remove-extract",
@@ -93,7 +93,7 @@ func EditCommand(db storage.DB) *cli.Command {
 			&cli.StringSliceFlag{
 				Name:    "assert",
 				Aliases: []string{"a"},
-				Usage:   "Add assertion, as in run --assert (status=401, body contains ok, body.$.id exists)",
+				Usage:   "Add assertion: status=401, body contains ok, body.$.id exists",
 			},
 			&cli.StringSliceFlag{
 				Name:  "remove-ask",

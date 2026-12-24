@@ -14,6 +14,7 @@ require (
 	github.com/antchfx/xmlquery v1.5.1
 	github.com/atotto/clipboard v0.1.4
 	github.com/dop251/goja v0.0.0-20260311135729-065cd970411c
+	github.com/eclipse/paho.mqtt.golang v1.5.2
 	github.com/google/uuid v1.6.0
 	github.com/gorilla/websocket v1.5.3
 	github.com/kballard/go-shellquote v0.0.0-20180428030007-95032a82bc51

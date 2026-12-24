@@ -26,7 +26,7 @@ func ListCommand(db storage.DB) *cli.Command {
 			&cli.StringFlag{
 				Name:    "pattern",
 				Aliases: []string{"p"},
-				Usage:   "Words that must all match name, folder, URL or headers (any case)",
+				Usage:   "Words that must all match name, folder, URL or headers",
 			},
 			&cli.StringFlag{
 				Name:    "collection",
@@ -50,12 +50,12 @@ func ListCommand(db storage.DB) *cli.Command {
 			&cli.BoolFlag{
 				Name:    "wide",
 				Aliases: []string{"w"},
-				Usage:   "Never truncate names (default when stdout is not a terminal)",
+				Usage:   "Never truncate names (default when piped)",
 			},
 			&cli.StringFlag{
 				Name:    "format",
 				Aliases: []string{"f"},
-				Usage:   "table (folder tree) or list (tab-separated lines)",
+				Usage:   "table or list (tab-separated lines)",
 				Value:   "table",
 			},
 			&cli.IntFlag{

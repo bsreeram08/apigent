@@ -60,7 +60,7 @@ const mcpElicitationWait = 10 * time.Minute
 func MCPCommand(db storage.DB, envStorage env.Store) *cli.Command {
 	return &cli.Command{
 		Name:  "mcp",
-		Usage: "Serve saved requests as MCP tools over stdio; agents call them without seeing secrets",
+		Usage: "Serve saved requests as MCP tools over stdio",
 		Description: `Starts a Model Context Protocol server on stdin/stdout. Every saved request
 (or every request in --collection) becomes a tool. Calls run the request in
 agent mode against the environment fixed at start (--env, else the active

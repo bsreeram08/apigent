@@ -53,20 +53,20 @@ var shareStdinIsTerminal = func() bool {
 func ShareCommand(db storage.DB) *cli.Command {
 	return &cli.Command{
 		Name:      "share",
-		Usage:     "Encrypt requests to a recipient's public key (github:<user>, SSH or age key)",
+		Usage:     "Encrypt requests to a recipient's public key",
 		ArgsUsage: "[request]",
 		Flags: []cli.Flag{
 			&cli.StringFlag{Name: "name", Aliases: []string{"n"}, Usage: "Share one request by name"},
 			&cli.StringFlag{Name: "collection", Aliases: []string{"c"}, Usage: "Share an entire collection with its variables"},
 			&cli.BoolFlag{Name: "all", Aliases: []string{"a"}, Usage: "Share all requests"},
-			&cli.StringSliceFlag{Name: "to", Usage: "Recipient: github:<user>, a public key file, or a literal ssh-ed25519/ssh-rsa/age1 key (repeatable)"},
-			&cli.StringFlag{Name: "output", Aliases: []string{"o"}, Usage: "Output file (default: stdout)"},
+			&cli.StringSliceFlag{Name: "to", Usage: "github:<user>, a public key file, or an ssh-ed25519/ssh-rsa/age1 key (repeatable)"},
+			&cli.StringFlag{Name: "output", Aliases: []string{"o"}, Usage: "Output file"},
 			&cli.BoolFlag{Name: "with-secrets", Usage: "Include secret collection variable values"},
 			&cli.BoolFlag{Name: "binary", Usage: "Write raw age output instead of ASCII armor"},
-			&cli.StringFlag{Name: "sign", Usage: "SSH private key to sign with (default: $APIGENT_SHARE_IDENTITY, ~/.ssh/id_ed25519, ~/.ssh/id_rsa)"},
+			&cli.StringFlag{Name: "sign", Usage: "SSH key to sign with (default: as receive --identity)"},
 			&cli.BoolFlag{Name: "no-sign", Usage: "Send the bundle unsigned"},
-			&cli.StringFlag{Name: "from", Usage: "Who you are, e.g. github:<you>; the receiver checks the signature against those keys (or APIGENT_SHARE_FROM)"},
-			&cli.BoolFlag{Name: "update-keys", Usage: "Accept and re-pin a recipient's changed GitHub keys"},
+			&cli.StringFlag{Name: "from", Usage: "Your keys for checking the signature, e.g. github:<you> (or APIGENT_SHARE_FROM)"},
+			&cli.BoolFlag{Name: "update-keys", Usage: "Accept a recipient's changed GitHub keys"},
 		},
 		Action: func(ctx context.Context, c *cli.Command) error {
 			bundle, err := buildShareBundle(db, c)
@@ -246,15 +246,15 @@ func warnLiteralSecrets(requests []*types.SavedRequest) {
 func ReceiveCommand(db storage.DB) *cli.Command {
 	return &cli.Command{
 		Name:      "receive",
-		Usage:     "Decrypt a share bundle with your private key and import it",
+		Usage:     "Decrypt and import a share bundle",
 		ArgsUsage: "<path|->",
 		Flags: []cli.Flag{
 			&cli.StringSliceFlag{Name: "identity", Aliases: []string{"i"}, Usage: "Private key to decrypt with (repeatable; default: $APIGENT_SHARE_IDENTITY, ~/.ssh/id_ed25519, ~/.ssh/id_rsa)"},
-			&cli.BoolFlag{Name: "force", Aliases: []string{"f"}, Usage: "Overwrite requests with the same name"},
+			&cli.BoolFlag{Name: "force", Aliases: []string{"f"}, Usage: "Overwrite same-named requests"},
 			&cli.BoolFlag{Name: "dry-run", Usage: "Show the bundle's contents without importing"},
 			&cli.BoolFlag{Name: "yes", Aliases: []string{"y"}, Usage: "Import without asking for confirmation"},
-			&cli.BoolFlag{Name: "require-signed", Usage: "Refuse unsigned bundles and signers GitHub can't confirm"},
-			&cli.BoolFlag{Name: "update-keys", Usage: "Accept and re-pin the sender's changed GitHub keys"},
+			&cli.BoolFlag{Name: "require-signed", Usage: "Refuse unsigned or unconfirmed signers"},
+			&cli.BoolFlag{Name: "update-keys", Usage: "Accept the sender's changed GitHub keys"},
 		},
 		Action: func(ctx context.Context, c *cli.Command) error {
 			path := c.Args().First()

@@ -116,7 +116,7 @@ func pathExists(path string) bool {
 func MigrateCommand() *cli.Command {
 	return &cli.Command{
 		Name:  "migrate",
-		Usage: "Move data, config, plugins, the current project and a gurl binary to their apigent names",
+		Usage: "Move gurl data, config, plugins, project and binary to apigent names",
 		Description: `Moves ~/.local/share/gurl, ~/.config/gurl, ~/.gurl/plugins and the current
 project's .gurl directory to their apigent names. A binary still named gurl
 (left by gurl update) becomes apigent, with gurl kept as a link to it.

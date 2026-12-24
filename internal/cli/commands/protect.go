@@ -22,7 +22,7 @@ const confirmEnvFlag = "confirm-env"
 func confirmEnvFlagDef() cli.Flag {
 	return &cli.StringFlag{
 		Name:  confirmEnvFlag,
-		Usage: "Protected env's name: send writes without asking",
+		Usage: "Protected env's name: allow writes",
 	}
 }
 

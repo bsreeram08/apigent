@@ -302,7 +302,7 @@ func EnvCommand(db env.Store) *cli.Command {
 					&cli.StringSliceFlag{
 						Name:    "var",
 						Aliases: []string{"v"},
-						Usage:   "KEY=VALUE (repeatable; positional KEY=VALUE or KEY VALUE too); value - reads stdin",
+						Usage:   "KEY=VALUE (repeatable; positional too); value - reads stdin",
 					},
 					&cli.StringSliceFlag{
 						Name:    "secret",
@@ -412,7 +412,7 @@ func EnvCommand(db env.Store) *cli.Command {
 			},
 			{
 				Name:      "protect",
-				Usage:     "Agent mode may only read it (GET, HEAD, OPTIONS); people confirm writes",
+				Usage:     "Agents may only read (GET, HEAD, OPTIONS); people confirm writes",
 				UsageText: "apigent env protect <env>",
 				Flags:     []cli.Flag{&cli.BoolFlag{Name: "json", Aliases: []string{"j"}, Usage: "JSON output"}},
 				Action: jsonAction(func(ctx context.Context, c *cli.Command) error {
@@ -431,7 +431,7 @@ func EnvCommand(db env.Store) *cli.Command {
 			},
 			{
 				Name:      "unprotect",
-				Usage:     "Remove protection; a person at a terminal confirms",
+				Usage:     "Remove protection (a person confirms)",
 				UsageText: "apigent env unprotect <env>",
 				Flags:     []cli.Flag{&cli.BoolFlag{Name: "json", Aliases: []string{"j"}, Usage: "JSON output"}},
 				Action: jsonAction(func(ctx context.Context, c *cli.Command) error {

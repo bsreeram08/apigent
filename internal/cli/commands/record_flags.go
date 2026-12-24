@@ -25,7 +25,7 @@ func recordFlags() []cli.Flag {
 	return []cli.Flag{
 		&cli.StringSliceFlag{
 			Name:  askFlag,
-			Usage: "Ask every run, hidden, never stored (= {{NAME:ask}})",
+			Usage: "Ask every run, never store (= {{NAME:ask}})",
 		},
 		&cli.StringSliceFlag{
 			Name:  redactFlag,

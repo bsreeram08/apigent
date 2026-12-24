@@ -27,12 +27,12 @@ func WSCommand() *cli.Command {
 			&cli.StringFlag{
 				Name:    "send",
 				Aliases: []string{"s"},
-				Usage:   "Send a message and exit (one-shot mode)",
+				Usage:   "Send one message, print the reply, exit",
 			},
 			&cli.BoolFlag{
 				Name:    "interactive",
 				Aliases: []string{"i"},
-				Usage:   "Interactive mode (stdin/stdout) - default if no --send",
+				Usage:   "Send stdin lines (default without --send)",
 				Value:   false,
 			},
 			&cli.BoolFlag{
@@ -59,11 +59,11 @@ func WSCommand() *cli.Command {
 			&cli.BoolFlag{
 				Name:    "reconnect",
 				Aliases: []string{"r"},
-				Usage:   "Reconnect on disconnect",
+				Usage:   "Retry a failed connection",
 			},
 			&cli.IntFlag{
 				Name:  "max-retries",
-				Usage: "Reconnect attempts",
+				Usage: "Connection attempts with --reconnect",
 				Value: 3,
 			},
 			&cli.BoolFlag{

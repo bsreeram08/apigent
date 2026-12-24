@@ -15,9 +15,8 @@ import (
 // GRPCCommand returns a cli.Command for gRPC requests
 func GRPCCommand(db storage.DB) *cli.Command {
 	return &cli.Command{
-		Name:    "grpc",
-		Aliases: []string{"grpc"},
-		Usage:   "Execute a gRPC request",
+		Name:  "grpc",
+		Usage: "Execute a gRPC request",
 		Flags: []cli.Flag{
 			&cli.StringFlag{
 				Name:    "service",
@@ -42,7 +41,7 @@ func GRPCCommand(db storage.DB) *cli.Command {
 			&cli.StringFlag{
 				Name:    "call-type",
 				Aliases: []string{"ct"},
-				Usage:   "Call type: unary, server-streaming, client-streaming, bidirectional",
+				Usage:   "unary, server-streaming, client-streaming or bidirectional",
 				Value:   "unary",
 			},
 			&cli.BoolFlag{

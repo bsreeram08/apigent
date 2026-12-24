@@ -22,13 +22,13 @@ func ImportCommand(db storage.DB) *cli.Command {
 	return &cli.Command{
 		Name:      "import",
 		Aliases:   []string{"imp"},
-		Usage:     "Import requests (OpenAPI, Insomnia, Bruno, Postman, HAR)",
+		Usage:     "Import requests from another tool's file",
 		ArgsUsage: "<path>",
 		Flags: []cli.Flag{
 			&cli.BoolFlag{
 				Name:    "force",
 				Aliases: []string{"f"},
-				Usage:   "Overwrite requests with the same name",
+				Usage:   "Overwrite same-named requests",
 			},
 			&cli.StringFlag{
 				Name:    "format",
@@ -42,16 +42,16 @@ func ImportCommand(db storage.DB) *cli.Command {
 			},
 			&cli.StringFlag{
 				Name:  "passphrase",
-				Usage: "Passphrase for decrypting native collection exports",
+				Usage: "Passphrase of a collection export",
 			},
 			&cli.StringFlag{
 				Name:  "base-url",
-				Usage: "OpenAPI: URL to use instead of the spec's server, e.g. '{{BASE_URL}}'",
+				Usage: "OpenAPI: replaces the spec's server, e.g. '{{BASE_URL}}'",
 			},
 			&cli.StringFlag{
 				Name:    "collection",
 				Aliases: []string{"c"},
-				Usage:   "Collection for the imported requests (created if missing)",
+				Usage:   "Collection to import into (created if missing)",
 			},
 		},
 		Action: func(ctx context.Context, c *cli.Command) error {

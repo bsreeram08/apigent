@@ -7,19 +7,18 @@ import (
 	"os"
 	"strings"
 
-	"github.com/bsreeram08/apigent/internal/brand"
 	"github.com/bsreeram08/apigent/internal/extract"
 	"github.com/bsreeram08/apigent/pkg/types"
 	"github.com/urfave/cli/v3"
 )
 
-var extractRuleUsage = "VAR=METHOD:EXPR, METHOD: jsonpath ($.items[0].id), header (Location), regex (first group), jq (= jsonpath). Test: " + brand.Name + " extract"
+var extractRuleUsage = "VAR=METHOD:EXPR, METHOD: jsonpath ($.items[0].id), header (Location), regex (first group), jq (= jsonpath)"
 
 // ExtractCommand tests extraction rules against a sample response without sending a request.
 func ExtractCommand() *cli.Command {
 	return &cli.Command{
 		Name:      "extract",
-		Usage:     "Test extraction rules against a sample response (no request is sent)",
+		Usage:     "Test extraction rules against a sample response",
 		ArgsUsage: "VAR=METHOD:EXPR [VAR=METHOD:EXPR...]",
 		Description: `Reads a response body from --file or stdin and prints what each rule extracts.
 

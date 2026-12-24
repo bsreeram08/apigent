@@ -14,18 +14,18 @@ import (
 func SSECommand(db storage.DB) *cli.Command {
 	return &cli.Command{
 		Name:    "sse",
-		Aliases: []string{"events", "sse"},
-		Usage:   "Connect to a Server-Sent Events (SSE) endpoint",
+		Aliases: []string{"events"},
+		Usage:   "Read Server-Sent Events",
 		Flags: []cli.Flag{
 			&cli.StringFlag{
 				Name:    "header",
 				Aliases: []string{"H"},
-				Usage:   "Header key:value (repeatable)",
+				Usage:   "Headers: key:value,key:value",
 			},
 			&cli.StringFlag{
 				Name:    "event",
 				Aliases: []string{"e"},
-				Usage:   "Event type to keep (repeatable)",
+				Usage:   "Event type to keep",
 			},
 			&cli.StringFlag{
 				Name:    "last-event-id",

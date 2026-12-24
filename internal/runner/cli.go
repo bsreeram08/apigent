@@ -38,7 +38,7 @@ func CollectionRunCommand(db storage.DB, envStorage env.Store, opts ...Option) *
 			},
 			&cli.BoolFlag{
 				Name:  "persist",
-				Usage: "Write extracted/script variables back to their origin",
+				Usage: "Save extracted/script variables",
 			},
 			&cli.BoolFlag{
 				Name:  "dry-run",
@@ -69,7 +69,7 @@ func CollectionRunCommand(db storage.DB, envStorage env.Store, opts ...Option) *
 			&cli.StringFlag{
 				Name:    "data",
 				Aliases: []string{"D"},
-				Usage:   "CSV or JSON data file: one run per row",
+				Usage:   "CSV or JSON file: one run per row",
 			},
 			&cli.StringSliceFlag{
 				Name:    "reporter",
@@ -83,16 +83,16 @@ func CollectionRunCommand(db storage.DB, envStorage env.Store, opts ...Option) *
 			},
 			&cli.BoolFlag{
 				Name:  "ci",
-				Usage: "CI mode: treat skipped requests as failures (exit 1)",
+				Usage: "Treat skipped requests as failures (exit 1)",
 			},
 			&cli.StringFlag{
 				Name:  "confirm-env",
-				Usage: "Protected env's name: send writes without asking",
+				Usage: "Protected env's name: allow writes",
 			},
 			&cli.BoolFlag{
 				Name:    "json",
 				Aliases: []string{"j"},
-				Usage:   "One JSON object for the run (a line per request), nothing else on stdout",
+				Usage:   "One JSON object for the run",
 			},
 		},
 		Action: func(ctx context.Context, c *cli.Command) error {

@@ -4,7 +4,12 @@
 
 ### Added
 
+- `mqtt pub` and `mqtt sub` publish and subscribe on an MQTT 3.1.1 broker over `mqtt://`, `mqtts://`, `ws://` or `wss://`, with QoS 0-2, retained messages, client certificates and `--json`. The broker, topics, message, client ID and credentials take `{{placeholders}}` from the environment and `--var`; secrets are masked in errors, and in received messages in agent mode. `sub` stops at `--count` or `--for`; agent mode needs `--for`. Publishing with a protected environment asks for confirmation and is refused in agent mode.
 - `ws --json` (and agent mode) prints each received message as one JSON object: `{"ok","type","body"}`, or `body_base64` for content that is not UTF-8.
+
+### Changed
+
+- Shorter help for many flags, to keep `apigent docs --json` under its 32KB budget.
 
 ### Fixed
 

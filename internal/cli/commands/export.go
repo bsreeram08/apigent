@@ -39,7 +39,7 @@ func ExportCommand(db storage.DB) *cli.Command {
 			&cli.StringFlag{
 				Name:    "output",
 				Aliases: []string{"o"},
-				Usage:   "Output file (default: stdout)",
+				Usage:   "Output file",
 			},
 			&cli.StringFlag{
 				Name:    "format",
