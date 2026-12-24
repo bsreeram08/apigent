@@ -10,7 +10,6 @@ import (
 	"os"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/bsreeram08/apigent/internal/assertions"
 	"github.com/bsreeram08/apigent/internal/client"
@@ -76,7 +75,7 @@ func RunCommand(db storage.DB, envStorage env.Store, runnerOpts ...runner.Option
 			},
 			&cli.StringFlag{
 				Name:  "timeout",
-				Usage: "Request timeout, e.g. 5s",
+				Usage: "Request timeout, e.g. 5s (default 30s)",
 			},
 			&cli.BoolFlag{
 				Name:    "chain",
@@ -129,6 +128,9 @@ func RunCommand(db storage.DB, envStorage env.Store, runnerOpts ...runner.Option
 			if agentMode(c) && c.String("output") != "" {
 				// The file would hold the unmasked body outside agent-mode redaction.
 				return cli.Exit("--output is not allowed in agent mode", 2)
+			}
+			if err := checkTimeoutFlag(c); err != nil {
+				return err
 			}
 			args := c.Args()
 			var name string
@@ -315,17 +317,9 @@ func executeChain(ctx context.Context, db storage.DB, envStorage env.Store, name
 		}
 		currentCollectionName = req.Collection
 
-		if timeoutStr := c.String("timeout"); timeoutStr != "" {
-			if _, err := time.ParseDuration(timeoutStr); err != nil {
-				return finish(fmt.Errorf("invalid timeout format '%s': %w", timeoutStr, err))
-			}
-			copy := *req
-			copy.Timeout = timeoutStr
-			req = &copy
-		} else if req.Timeout != "" {
-			if _, err := time.ParseDuration(req.Timeout); err != nil {
-				return finish(fmt.Errorf("invalid timeout format '%s': %w", req.Timeout, err))
-			}
+		req = withTimeoutFlag(c, req)
+		if _, err := req.SavedTimeout(); err != nil {
+			return finish(err)
 		}
 
 		execution := singleRunner.RunSavedRequestInScopes(ctx, req, scopes)
@@ -426,12 +420,7 @@ func executeSingleRequest(ctx context.Context, db storage.DB, envStorage env.Sto
 		return err
 	}
 
-	if timeoutStr := c.String("timeout"); timeoutStr != "" {
-		copy := *req
-		copy.Timeout = timeoutStr
-		req = &copy
-	}
-
+	req = withTimeoutFlag(c, req)
 	if err := in.check(c, req); err != nil {
 		return err
 	}
@@ -810,14 +799,9 @@ func executeDataDriven(ctx context.Context, db storage.DB, envStorage env.Store,
 	if err := newProtectGuard(c, runEnv).check(req); err != nil {
 		return err
 	}
-	if timeoutStr := c.String("timeout"); timeoutStr != "" {
-		if _, err := time.ParseDuration(timeoutStr); err != nil {
-			return fmt.Errorf("invalid timeout format '%s': %w", timeoutStr, err)
-		}
-	} else if req.Timeout != "" {
-		if _, err := time.ParseDuration(req.Timeout); err != nil {
-			return fmt.Errorf("invalid timeout format '%s': %w", req.Timeout, err)
-		}
+	req = withTimeoutFlag(c, req)
+	if _, err := req.SavedTimeout(); err != nil {
+		return err
 	}
 
 	dataFile := c.String("data")
@@ -860,16 +844,9 @@ func executeDataDriven(ctx context.Context, db storage.DB, envStorage env.Store,
 	err = loader.Iterate(func(rowVars map[string]string) error {
 		rowNum++
 
-		effectiveReq := req
-		if timeoutStr := c.String("timeout"); timeoutStr != "" {
-			copy := *req
-			copy.Timeout = timeoutStr
-			effectiveReq = &copy
-		}
-
-		scopes := in.scopes(db, runEnv, effectiveReq.Collection)
+		scopes := in.scopes(db, runEnv, req.Collection)
 		scopes.Data = rowVars
-		execution := singleRunner.RunSavedRequestInScopes(ctx, effectiveReq, scopes)
+		execution := singleRunner.RunSavedRequestInScopes(ctx, req, scopes)
 		for key, value := range execution.Result.DirtyVars {
 			dirtyForPersist[key] = value
 			if origin, ok := execution.Result.DirtyVarOrigins[key]; ok {

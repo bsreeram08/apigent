@@ -57,10 +57,8 @@ func FlowCommand(db storage.DB, envStorage env.Store, runnerOpts ...runner.Optio
 							return cli.Exit(fmt.Sprintf("--until: flow %q has no step %q", f.Name, until), 2)
 						}
 					}
-					if timeout := c.String("timeout"); timeout != "" {
-						if _, err := time.ParseDuration(timeout); err != nil {
-							return cli.Exit(fmt.Sprintf("invalid --timeout %q", timeout), 2)
-						}
+					if err := checkTimeoutFlag(c); err != nil {
+						return err
 					}
 					runEnv, err := runEnvOf(envStorage, c.String("env"))
 					if err != nil {
@@ -149,12 +147,7 @@ func (fr *flowRun) run(ctx context.Context) error {
 				}
 			}
 		}
-		if timeout := c.String("timeout"); timeout != "" {
-			copy := *req
-			copy.Timeout = timeout
-			req = &copy
-		}
-		reqs[i] = req
+		reqs[i] = withTimeoutFlag(c, req)
 		asserts[i], _ = assertions.NewCLIParser().ParseSlice(step.Assert) // checked by flow.Load
 	}
 	out := flowOutput{Flow: fr.f.Name, Environment: envName(fr.env)}

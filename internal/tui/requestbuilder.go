@@ -13,6 +13,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/bsreeram08/apigent/internal/client"
 	"github.com/bsreeram08/apigent/internal/resolve"
+	"github.com/bsreeram08/apigent/internal/runner"
 	"github.com/bsreeram08/apigent/internal/storage"
 	"github.com/bsreeram08/apigent/pkg/types"
 )
@@ -933,10 +934,14 @@ func (rb *RequestBuilder) collectVarAwareRequest(scopes resolve.Scopes) (client.
 	return resolved.Request, nil
 }
 
-// sendRequestWithScopes sends the HTTP request asynchronously via a tea.Cmd.
-func (rb *RequestBuilder) sendRequestWithScopes(scopes resolve.Scopes) tea.Cmd {
+// sendRequestWithScopes sends the HTTP request asynchronously via a tea.Cmd,
+// with the timeout r gives it.
+func (rb *RequestBuilder) sendRequestWithScopes(scopes resolve.Scopes, r *runner.Runner) tea.Cmd {
 	rb.sending = true
 	clientReq, err := rb.collectVarAwareRequest(scopes)
+	if err == nil {
+		clientReq.Timeout, err = r.RequestTimeout(rb.editing)
+	}
 	if err != nil {
 		rb.sending = false
 		return func() tea.Msg {

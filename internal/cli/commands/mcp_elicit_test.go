@@ -4,9 +4,11 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -110,14 +112,22 @@ type mcpSession struct {
 
 func startMCPSession(t *testing.T, srv *mcpServer) *mcpSession {
 	t.Helper()
+	return startMCPSessionContext(context.Background(), t, srv)
+}
+
+func startMCPSessionContext(ctx context.Context, t *testing.T, srv *mcpServer) *mcpSession {
+	t.Helper()
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
 	s := &mcpSession{t: t, in: inW, lines: bufio.NewScanner(outR), done: make(chan error, 1)}
 	go func() {
-		s.done <- srv.serve(context.Background(), inR, outW)
+		s.done <- srv.serve(ctx, inR, outW)
 		outW.Close()
 	}()
-	t.Cleanup(func() { inW.Close() })
+	t.Cleanup(func() {
+		inW.Close()
+		outR.Close()
+	})
 	return s
 }
 
@@ -166,6 +176,58 @@ func (s *mcpSession) elicitation() (id any, params map[string]any) {
 		s.t.Fatalf("want elicitation/create, got %v", req)
 	}
 	return req["id"], req["params"].(map[string]any)
+}
+
+// responses reads n responses, which may come in any order, by JSON id.
+func (s *mcpSession) responses(n int) map[string]map[string]any {
+	s.t.Helper()
+	byID := map[string]map[string]any{}
+	for range n {
+		m := s.next()
+		if m["method"] != nil {
+			s.t.Fatalf("want a response, got %v", m)
+		}
+		id, _ := json.Marshal(m["id"])
+		byID[string(id)] = m
+	}
+	return byID
+}
+
+// wantResponses reads one response for each JSON id and fails on any other.
+func (s *mcpSession) wantResponses(ids ...string) map[string]map[string]any {
+	s.t.Helper()
+	got := s.responses(len(ids))
+	for _, id := range ids {
+		if got[id] == nil {
+			s.t.Fatalf("no response for %s, got %v", id, got)
+		}
+	}
+	return got
+}
+
+// finish closes the input and fails unless serve ends without an error and
+// without another message.
+func (s *mcpSession) finish() {
+	s.t.Helper()
+	s.in.Close()
+	if s.lines.Scan() {
+		s.t.Fatalf("unexpected message: %s", s.lines.Text())
+	}
+	if err := s.wait(); err != nil {
+		s.t.Fatalf("serve returned %v", err)
+	}
+}
+
+// wait returns what serve returned.
+func (s *mcpSession) wait() error {
+	s.t.Helper()
+	select {
+	case err := <-s.done:
+		return err
+	case <-time.After(5 * time.Second):
+		s.t.Fatal("serve did not return")
+		return nil
+	}
 }
 
 func (s *mcpSession) answer(id any, action string) {
@@ -268,5 +330,146 @@ func TestSecretArgName(t *testing.T) {
 		if got := secretArgName(name); got != want {
 			t.Errorf("secretArgName(%q) = %v, want %v", name, got, want)
 		}
+	}
+}
+
+// askRotateKey starts a rotate key call and returns the server's question.
+func (s *mcpSession) askRotateKey(id int, name string) (askID any, link string) {
+	s.t.Helper()
+	s.send(toolCall(strconv.Itoa(id), "rotate_key", "NAME", name))
+	req := s.next()
+	if req["method"] != "elicitation/create" {
+		s.t.Fatalf("want elicitation/create, got %v", req)
+	}
+	return req["id"], req["params"].(map[string]any)["url"].(string)
+}
+
+// submitForm enters value for both secrets of rotate key.
+func submitForm(t *testing.T, link, value string) {
+	t.Helper()
+	resp, err := http.PostForm(link, url.Values{"ADMIN_TOKEN": {value}, "DB_PASSWORD": {value}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("submit: %d", resp.StatusCode)
+	}
+}
+
+func TestMCPUnansweredElicitationBlocksNoOtherCall(t *testing.T) {
+	srv, _, _ := secretToolFixture(t)
+	runs := gateRuns(t, srv)
+	s := startMCPSession(t, srv)
+	s.send(initURLElicitation)
+	s.wantResponses("1")
+	askID, link := s.askRotateKey(9, "k1")
+
+	// Reads and writes that arrive later run while the question is open.
+	s.send(toolCall("2", "create-order"))
+	runs.wantStart("create-order")
+	runs.release("create-order")
+	s.wantResponses("2")
+	s.send(toolCall("3", "get_user", "USER_ID", "1"))
+	runs.wantStart("USER_ID=1")
+	runs.release("USER_ID=1")
+	s.wantResponses("3")
+
+	// With its values, the call queues behind the write that is running.
+	s.send(toolCall("4", "create-order"))
+	runs.wantStart("create-order")
+	s.answer(askID, "accept")
+	submitForm(t, link, "sk-test-1")
+	if m := s.next(); m["method"] != "notifications/elicitation/complete" {
+		t.Fatalf("want elicitation/complete, got %v", m)
+	}
+	s.send(`{"jsonrpc":"2.0","id":5,"method":"ping"}`)
+	s.wantResponses("5")
+	runs.wantNoStart()
+	runs.release("create-order")
+	s.wantResponses("4")
+	runs.wantStart("NAME=k1")
+	runs.release("NAME=k1")
+	s.wantResponses("9")
+	s.finish()
+}
+
+func TestMCPConcurrentElicitationsAreIndependent(t *testing.T) {
+	srv, _, _ := secretToolFixture(t)
+	got := make(chan string, 2)
+	srv.runRequest = func(_ context.Context, args []string, secrets map[string]string) ([]byte, error) {
+		got <- args[len(args)-1] + " " + secrets["ADMIN_TOKEN"]
+		return []byte(`{"ok":true}`), nil
+	}
+	s := startMCPSession(t, srv)
+	s.send(initURLElicitation)
+	s.wantResponses("1")
+	ask1, link1 := s.askRotateKey(11, "k1")
+	ask2, link2 := s.askRotateKey(12, "k2")
+	if ask1 == ask2 || link1 == link2 {
+		t.Fatalf("the questions share an id or a page: %v %v", ask1, ask2)
+	}
+
+	// The second is answered first; the first keeps waiting.
+	for _, c := range []struct {
+		ask              any
+		link, value, run string
+		id               string
+	}{
+		{ask2, link2, "sk-test-2", "NAME=k2 sk-test-2", "12"},
+		{ask1, link1, "sk-test-1", "NAME=k1 sk-test-1", "11"},
+	} {
+		s.answer(c.ask, "accept")
+		submitForm(t, c.link, c.value)
+		if m := s.next(); m["method"] != "notifications/elicitation/complete" {
+			t.Fatalf("want elicitation/complete, got %v", m)
+		}
+		s.wantResponses(c.id)
+		if run := <-got; run != c.run {
+			t.Fatalf("ran %q, want %q", run, c.run)
+		}
+	}
+	s.finish()
+}
+
+func TestMCPCancelWhileEliciting(t *testing.T) {
+	for _, accepted := range []bool{false, true} {
+		t.Run(fmt.Sprintf("accepted=%v", accepted), func(t *testing.T) {
+			srv, calls, _ := secretToolFixture(t)
+			s := startMCPSession(t, srv)
+			s.send(initURLElicitation)
+			s.wantResponses("1")
+			askID, link := s.askRotateKey(9, "k1")
+			if accepted {
+				s.answer(askID, "accept")
+			}
+			s.send(cancelCall("9"))
+			s.finish() // no response
+			if len(*calls) != 0 {
+				t.Fatalf("nothing may run: %v", *calls)
+			}
+			if _, err := http.Get(link); err == nil {
+				t.Fatal("the page must stop when the call is cancelled")
+			}
+		})
+	}
+}
+
+func TestMCPElicitationFailsWhenInputEnds(t *testing.T) {
+	srv, calls, _ := secretToolFixture(t)
+	srv.elicitationWait = time.Hour
+	s := startMCPSession(t, srv)
+	s.send(initURLElicitation)
+	s.wantResponses("1")
+	s.askRotateKey(9, "k1")
+	s.in.Close()
+	res := s.wantResponses("9")["9"]["result"].(map[string]any)
+	text, _ := json.Marshal(res["content"])
+	if res["isError"] != true || !strings.Contains(string(text), "closed the connection") {
+		t.Fatalf("want a refusal, got %v", res)
+	}
+	s.finish()
+	if len(*calls) != 0 {
+		t.Fatalf("nothing may run: %v", *calls)
 	}
 }

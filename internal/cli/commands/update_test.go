@@ -45,7 +45,7 @@ func TestUpdateFailsBeforeDownloadWhenLatestStatusIsNotOK(t *testing.T) {
 
 	var err error
 	output := captureUpdateStdout(t, func() {
-		err = selfUpdate()
+		err = selfUpdate(t.Context())
 	})
 	if err == nil {
 		t.Fatal("expected update to fail for non-200 latest release response")
@@ -77,7 +77,7 @@ func TestUpdateUsesPublicLatestRedirectFallbackWhenAPIForbiddenAndCurrentIsLates
 
 	var err error
 	output := captureUpdateStdout(t, func() {
-		err = selfUpdate()
+		err = selfUpdate(t.Context())
 	})
 	if err != nil {
 		t.Fatalf("expected update to succeed via public latest redirect fallback, got %v", err)
@@ -123,7 +123,7 @@ func TestUpdateFailsClearlyWhenAPIForbiddenAndPublicFallbackHasNoTag(t *testing.
 
 			var err error
 			output := captureUpdateStdout(t, func() {
-				err = selfUpdate()
+				err = selfUpdate(t.Context())
 			})
 			if err == nil {
 				t.Fatal("expected update to fail when public latest redirect fallback has no tag")
@@ -172,7 +172,7 @@ func TestUpdateFailsBeforeDownloadWhenLatestTagNameIsMissingOrEmpty(t *testing.T
 
 			var err error
 			output := captureUpdateStdout(t, func() {
-				err = selfUpdate()
+				err = selfUpdate(t.Context())
 			})
 			if err == nil {
 				t.Fatal("expected update to fail for missing latest release tag")
@@ -207,7 +207,7 @@ func TestUpdateDownloadURLUsesFullReleaseTag(t *testing.T) {
 
 	var err error
 	output := captureUpdateStdout(t, func() {
-		err = selfUpdate()
+		err = selfUpdate(t.Context())
 	})
 	if err == nil {
 		t.Fatal("expected update to stop at mocked checksum error")

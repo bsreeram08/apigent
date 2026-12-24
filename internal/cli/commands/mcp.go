@@ -45,6 +45,12 @@ import (
 // the client or the model. Form elicitation is not used: MCP forbids it for
 // secrets. A client without URL elicitation gets a refusal naming the
 // command to run in a terminal instead.
+//
+// Tool calls run in the background, so a slow one never delays other
+// messages: calls that only read run up to maxConcurrentReads at a time, all
+// others one at a time in the order they arrived. A call that asks the user
+// for values joins its queue once it has them. The client can cancel any of
+// them.
 
 // mcpProtocolVersions are the MCP revisions this server speaks, newest first.
 var mcpProtocolVersions = []string{"2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"}
@@ -55,6 +61,10 @@ const mcpURLElicitationVersion = "2025-11-25"
 // mcpElicitationWait is how long a tool call waits for the user to consent
 // to and complete a URL elicitation.
 const mcpElicitationWait = 10 * time.Minute
+
+// childStopWait is how long an interrupted child process may take to save
+// its execution record before it is killed.
+const childStopWait = 5 * time.Second
 
 // MCPCommand serves saved requests as MCP tools on stdin/stdout.
 func MCPCommand(db storage.DB, envStorage env.Store) *cli.Command {
@@ -95,7 +105,7 @@ Example client config: {"command": "apigent", "args": ["mcp", "--env", "dev"]}`,
 				envName:    envName,
 				collection: c.String("collection"),
 				version:    c.Root().Version,
-				runRequest: childRunner(self, global),
+				runRequest: childRunner(self, global, childStopWait),
 			}
 			if term.IsTerminal(int(os.Stdin.Fd())) {
 				fmt.Fprintf(os.Stderr, "%s mcp is an MCP server: an MCP client such as Claude Code starts it and talks JSON-RPC on stdin.\nAdd it to the client's config instead of running it here. Press Ctrl+C to quit.\n", brand.Name)
@@ -108,8 +118,10 @@ Example client config: {"command": "apigent", "args": ["mcp", "--env", "dev"]}`,
 // childRunner runs `<self> --agent [global...] run <args...>` and returns its
 // stdout: one JSON object in agent mode. Stderr is dropped; in agent mode
 // every error is also reported on stdout. secrets, when set, are passed as
-// JSON on the child's stdin (--vars-stdin), never on its command line.
-func childRunner(self string, global []string) func(ctx context.Context, args []string, secrets map[string]string) ([]byte, error) {
+// JSON on the child's stdin (--vars-stdin), never on its command line. When
+// ctx is done the child is interrupted, so it can still save its execution
+// record, and killed if it does not exit within stopWait.
+func childRunner(self string, global []string, stopWait time.Duration) func(ctx context.Context, args []string, secrets map[string]string) ([]byte, error) {
 	return func(ctx context.Context, args []string, secrets map[string]string) ([]byte, error) {
 		argv := append(append([]string{"--agent"}, global...), append([]string{"run"}, args...)...)
 		var stdin []byte
@@ -121,6 +133,14 @@ func childRunner(self string, global []string) func(ctx context.Context, args []
 			}
 		}
 		cmd := exec.CommandContext(ctx, self, argv...)
+		cmd.Cancel = func() error {
+			err := cmd.Process.Signal(os.Interrupt)
+			if err == nil || errors.Is(err, os.ErrProcessDone) {
+				return err
+			}
+			return cmd.Process.Kill() // no interrupt on this platform
+		}
+		cmd.WaitDelay = stopWait
 		var stdout bytes.Buffer
 		cmd.Stdout = &stdout
 		cmd.Stdin = nil
@@ -150,16 +170,25 @@ type mcpServer struct {
 	elicitationWait time.Duration
 
 	// urlElicitation is set when the client declared URL elicitation in a
-	// protocol revision that has it.
+	// protocol revision that has it. Only serve's loop touches it; each tool
+	// call gets the value it had when the call arrived.
 	urlElicitation bool
 
-	out      io.Writer
-	outMu    sync.Mutex
-	nextID   int
-	pendMu   sync.Mutex
-	pending  map[string]chan rpcMessage
-	requests chan []byte
-	closed   chan struct{} // closed when the client input ends
+	stop   context.CancelFunc // ends serve and every running call
+	outMu  sync.Mutex         // guards out and outErr
+	out    io.Writer
+	outErr error // the first failed write
+
+	pendMu  sync.Mutex // guards nextID and pending
+	nextID  int
+	pending map[string]chan rpcMessage
+	closed  chan struct{} // closed when the client input ends
+
+	running sync.WaitGroup // goroutines answering a request
+	calls   *callSet
+	lookups *slots // one at a time: finding the tool a call names
+	reads   *slots
+	writes  *slots // one at a time
 }
 
 type rpcMessage struct {
@@ -199,80 +228,83 @@ const (
 )
 
 // serve handles newline-delimited JSON-RPC messages until in is closed or
-// ctx is cancelled (Ctrl+C, SIGTERM). Requests are handled one at a time, in
-// order. Responses to the server's own requests (elicitation) are routed to
-// the call waiting for them, so a tool call can wait for one.
+// ctx is cancelled (Ctrl+C, SIGTERM). Listing and calling tools happens in
+// the background; everything else is answered at once, in order. When in is
+// closed, calls already received still finish; when ctx is cancelled, they
+// are stopped and not answered. No goroutine writes to out after serve
+// returns.
 func (s *mcpServer) serve(ctx context.Context, in io.Reader, out io.Writer) error {
-	s.out = out
+	ctx, s.stop = context.WithCancel(ctx)
+	defer s.stop()
+	s.out, s.outErr = out, nil
 	s.pending = make(map[string]chan rpcMessage)
-	// Requests queue up while a tool call waits for the client; the reader
-	// must keep reading to deliver the response it waits for.
-	s.requests = make(chan []byte, 1024)
-	s.closed = make(chan struct{})
+	s.calls = newCallSet()
+	s.lookups, s.reads, s.writes = newSlots(1), newSlots(maxConcurrentReads), newSlots(1)
 
 	// Read in a goroutine: a read from stdin blocks until input arrives and
 	// can't be interrupted, so the loop below must not wait on it alone.
-	readErr := make(chan error, 1)
+	lines := make(chan []byte, 1024)
+	s.closed = make(chan struct{})
+	var readErr error // set before lines is closed
 	go func() {
 		scanner := bufio.NewScanner(in)
 		scanner.Buffer(make([]byte, 64*1024), 16*1024*1024)
 		for scanner.Scan() {
 			line := bytes.TrimSpace(scanner.Bytes())
-			if len(line) == 0 {
-				continue
-			}
-			line = append([]byte(nil), line...)
-			if s.deliver(line) {
+			if len(line) == 0 || s.deliver(line) {
 				continue
 			}
 			select {
-			case s.requests <- line:
+			case lines <- append([]byte(nil), line...):
 			case <-ctx.Done():
 				return
 			}
 		}
-		close(s.closed) // no response can arrive any more
-		readErr <- scanner.Err()
+		readErr = scanner.Err()
+		close(lines)
 	}()
 
-	for {
+	var inputErr error
+	for open := true; open && ctx.Err() == nil; {
 		select {
 		case <-ctx.Done():
-			return nil
-		case line := <-s.requests:
-			if err := s.handleLine(ctx, line); err != nil {
-				return err
-			}
-		case err := <-readErr:
-			// Handle what was queued before the input ended.
-			for {
-				select {
-				case line := <-s.requests:
-					if err := s.handleLine(ctx, line); err != nil {
-						return err
-					}
-					continue
-				default:
-				}
+		case line, ok := <-lines:
+			if !ok {
+				open, inputErr = false, readErr
+				// No response can arrive any more. Cancellations
+				// received before the end have been handled.
+				close(s.closed)
 				break
 			}
-			return err
+			if resp := s.handle(ctx, line); resp != nil {
+				_ = s.write(resp) // a failure ends the loop and is returned below
+			}
 		}
 	}
-}
-
-func (s *mcpServer) handleLine(ctx context.Context, line []byte) error {
-	if resp := s.handle(ctx, line); resp != nil {
-		return s.write(resp)
+	s.running.Wait()
+	if err := s.writeError(); err != nil {
+		return err
 	}
-	return nil
+	return inputErr
 }
 
-// write sends one message to the client.
+// write sends one message to the client. The first failure ends serve, which
+// returns it.
 func (s *mcpServer) write(v any) error {
 	s.outMu.Lock()
 	defer s.outMu.Unlock()
-	return writeJSONLine(s.out, v)
+	if s.outErr == nil {
+		if s.outErr = writeJSONLine(s.out, v); s.outErr != nil {
+			s.stop()
+		}
+	}
+	return s.outErr
+}
+
+func (s *mcpServer) writeError() error {
+	s.outMu.Lock()
+	defer s.outMu.Unlock()
+	return s.outErr
 }
 
 // deliver hands a response from the client to the call waiting for it and
@@ -330,13 +362,23 @@ func (s *mcpServer) request(ctx context.Context, method string, params any, wait
 	}
 }
 
-// handle returns the response to one message, or nil for a notification.
+// handle returns the response to one message, or nil when there is none yet
+// (listing and calling tools answer from the background) or at all (a
+// notification). It never waits for a tool call.
 func (s *mcpServer) handle(ctx context.Context, line []byte) *rpcResponse {
 	var msg rpcMessage
 	if err := json.Unmarshal(line, &msg); err != nil {
 		return &rpcResponse{JSONRPC: "2.0", ID: json.RawMessage("null"), Error: &rpcError{Code: rpcParseError, Message: "parse error"}}
 	}
 	if len(msg.ID) == 0 || string(msg.ID) == "null" {
+		if msg.Method == "notifications/cancelled" {
+			var p struct {
+				RequestID json.RawMessage `json:"requestId"`
+			}
+			if json.Unmarshal(msg.Params, &p) == nil {
+				s.calls.cancel(p.RequestID)
+			}
+		}
 		return nil // notification (e.g. notifications/initialized): no reply
 	}
 	resp := &rpcResponse{JSONRPC: "2.0", ID: msg.ID}
@@ -344,24 +386,45 @@ func (s *mcpServer) handle(ctx context.Context, line []byte) *rpcResponse {
 		resp.Error = &rpcError{Code: rpcInvalidRequest, Message: "invalid request"}
 		return resp
 	}
-	var err *rpcError
 	switch msg.Method {
 	case "initialize":
 		resp.Result = s.initialize(msg.Params)
 	case "ping":
 		resp.Result = struct{}{}
 	case "tools/list":
-		resp.Result, err = s.listTools(ctx)
+		s.background(ctx, msg.ID, s.listTools)
+		return nil
 	case "tools/call":
-		resp.Result, err = s.callTool(ctx, msg.Params)
+		canAsk := s.urlElicitation
+		s.background(ctx, msg.ID, func(ctx context.Context, lookup *slot) (any, *rpcError) {
+			return s.callTool(ctx, msg.Params, canAsk, lookup)
+		})
+		return nil
 	default:
-		err = &rpcError{Code: rpcMethodNotFound, Message: "method not found: " + msg.Method}
-	}
-	resp.Error = err
-	if err != nil {
-		resp.Result = nil
+		resp.Error = &rpcError{Code: rpcMethodNotFound, Message: "method not found: " + msg.Method}
 	}
 	return resp
+}
+
+// background answers the request with id from a goroutine, unless it is
+// cancelled first. do gets a place in the lookup queue, taken in arrival
+// order; it must wait for it before it reads the store and should leave as
+// soon as it is done with that. What do returns once ctx is done is dropped.
+func (s *mcpServer) background(ctx context.Context, id json.RawMessage, do func(ctx context.Context, lookup *slot) (any, *rpcError)) {
+	call := s.calls.add(ctx, id)
+	lookup := s.lookups.join()
+	s.running.Go(func() {
+		defer lookup.leave()
+		result, rpcErr := do(call.ctx, lookup)
+		if !s.calls.finish(call) {
+			return
+		}
+		resp := &rpcResponse{JSONRPC: "2.0", ID: id, Error: rpcErr}
+		if rpcErr == nil {
+			resp.Result = result
+		}
+		_ = s.write(resp) // a failure ends serve, which returns it
+	})
 }
 
 func (s *mcpServer) initialize(params json.RawMessage) any {
@@ -408,6 +471,10 @@ type mcpTool struct {
 type toolEntry struct {
 	tool mcpTool
 	req  *types.SavedRequest
+	// write is set when the request may change data. A run sends only this
+	// request: scripts cannot change its method, and setNextRequest is only
+	// followed with --chain, which a tool call never passes.
+	write bool
 	// asked are the fillable placeholders the user is asked for through
 	// elicitation instead of the agent: ask variables and sensitively
 	// named or secret-marked ones.
@@ -502,14 +569,14 @@ func (s *mcpServer) tools(ctx context.Context, only string) ([]toolEntry, error)
 		if len(asked) > 0 {
 			desc += " The user is asked for " + strings.Join(asked, ", ") + " directly on each call; never pass or request those values."
 		}
-		method := strings.ToUpper(req.Method)
-		entries = append(entries, toolEntry{req: req, asked: asked, tool: mcpTool{
+		write := env.WriteMethod(req.Method)
+		entries = append(entries, toolEntry{req: req, write: write, asked: asked, tool: mcpTool{
 			Name:        name,
 			Title:       req.Name,
 			Description: desc,
 			InputSchema: schema,
 			Annotations: map[string]any{
-				"readOnlyHint":  method == "GET" || method == "HEAD" || method == "OPTIONS",
+				"readOnlyHint":  !write,
 				"openWorldHint": true,
 			},
 		}})
@@ -573,7 +640,10 @@ func camelToSnake(name string) string {
 	return b.String()
 }
 
-func (s *mcpServer) listTools(ctx context.Context) (any, *rpcError) {
+func (s *mcpServer) listTools(ctx context.Context, lookup *slot) (any, *rpcError) {
+	if lookup.wait(ctx) != nil {
+		return nil, nil // cancelled: not answered
+	}
 	entries, err := s.tools(ctx, "")
 	if err != nil {
 		return nil, &rpcError{Code: rpcInvalidParams, Message: err.Error()}
@@ -585,7 +655,15 @@ func (s *mcpServer) listTools(ctx context.Context) (any, *rpcError) {
 	return map[string]any{"tools": tools}, nil
 }
 
-func (s *mcpServer) callTool(ctx context.Context, params json.RawMessage) (any, *rpcError) {
+// callTool runs one tool call. canAsk tells whether the client can ask the
+// user for values. Calls are looked up in arrival order and take their place
+// among the reads or writes before the next lookup starts, which keeps
+// writes in arrival order. One that asks the user for values takes its place
+// once it has them, so an unanswered question holds up no other call.
+func (s *mcpServer) callTool(ctx context.Context, params json.RawMessage, canAsk bool, lookup *slot) (any, *rpcError) {
+	if lookup.wait(ctx) != nil {
+		return nil, nil // cancelled: not answered
+	}
 	var p struct {
 		Name      string         `json:"name"`
 		Arguments map[string]any `json:"arguments"`
@@ -628,13 +706,27 @@ func (s *mcpServer) callTool(ctx context.Context, params json.RawMessage) (any, 
 		args = append(args, "--var", name+"="+value)
 	}
 
+	queue := s.reads
+	if entry.write {
+		queue = s.writes
+	}
+	var turn *slot
 	var secrets map[string]string
-	if len(entry.asked) > 0 {
-		values, refusal := s.elicit(ctx, entry.req, entry.asked)
+	if len(entry.asked) == 0 {
+		turn = queue.join()
+		lookup.leave()
+	} else {
+		lookup.leave()
+		values, refusal := s.elicit(ctx, entry.req, entry.asked, canAsk)
 		if refusal != "" {
 			return toolError(refusal), nil
 		}
 		secrets = values
+		turn = queue.join()
+	}
+	defer turn.leave()
+	if turn.wait(ctx) != nil {
+		return nil, nil // cancelled: not answered
 	}
 
 	out, err := s.runRequest(ctx, args, secrets)

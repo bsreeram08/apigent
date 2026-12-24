@@ -94,7 +94,7 @@ The TOML config file at `~/.config/apigent/config.toml` or `~/.apigentrc` contai
 
 - `history_depth` (number of requests to keep in history)
 - `output_format` (default output format)
-- `timeout` (request timeout in seconds)
+- `timeout` (default request timeout, a duration such as `"30s"`)
 - `log_level` (logging verbosity)
 
 **Never stored in config**:

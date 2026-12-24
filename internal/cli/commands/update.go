@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/urfave/cli/v3"
 )
@@ -29,7 +30,7 @@ func UpdateCommand() *cli.Command {
 		Name:  "update",
 		Usage: "Update " + brand.Name + " to the latest version",
 		Action: func(ctx context.Context, c *cli.Command) error {
-			return selfUpdate()
+			return selfUpdate(ctx)
 		},
 	}
 }
@@ -42,11 +43,71 @@ const (
 	downloadURL  = "https://github.com/%s/%s/releases/download/%s/" + brand.Name + "-%s-%s"
 )
 
-func selfUpdate() error {
+// updateStallTimeout is how long an update transfer may go without receiving
+// anything. A total limit would cut off a slow but working download.
+var updateStallTimeout = 30 * time.Second
+
+// updateGet fetches url and fails when nothing arrives for
+// updateStallTimeout, both before the response and while its body is read,
+// or when ctx is cancelled (Ctrl+C). The caller closes the body.
+func updateGet(ctx context.Context, client *http.Client, url string) (*http.Response, error) {
+	ctx, cancel := context.WithCancelCause(ctx)
+	timer := time.AfterFunc(updateStallTimeout, func() {
+		cancel(fmt.Errorf("timed out: no data received for %s", updateStallTimeout))
+	})
+	stop := func() {
+		timer.Stop()
+		cancel(nil)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		stop()
+		return nil, err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		if cause := context.Cause(ctx); cause != nil {
+			err = cause
+		}
+		stop()
+		return nil, err
+	}
+	timer.Reset(updateStallTimeout)
+	resp.Body = &stallBody{ReadCloser: resp.Body, ctx: ctx, timer: timer, stop: stop}
+	return resp, nil
+}
+
+// stallBody restarts the stall timer each time data arrives.
+type stallBody struct {
+	io.ReadCloser
+	ctx   context.Context
+	timer *time.Timer
+	stop  func()
+}
+
+func (b *stallBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if err != nil && err != io.EOF {
+		if cause := context.Cause(b.ctx); cause != nil {
+			err = cause
+		}
+	}
+	if n > 0 && err == nil {
+		b.timer.Reset(updateStallTimeout)
+	}
+	return n, err
+}
+
+func (b *stallBody) Close() error {
+	b.stop()
+	return b.ReadCloser.Close()
+}
+
+func selfUpdate(ctx context.Context) error {
 	currentVersion := CurrentVersion
 	fmt.Printf("Current version: %s\n", currentVersion)
 
-	releaseTag, err := fetchLatestReleaseTag()
+	releaseTag, err := fetchLatestReleaseTag(ctx)
 	if err != nil {
 		return err
 	}
@@ -95,7 +156,7 @@ func selfUpdate() error {
 	fmt.Printf("Downloading from: %s\n", downloadLink)
 
 	// Download new binary
-	resp, err := http.Get(downloadLink)
+	resp, err := updateGet(ctx, http.DefaultClient, downloadLink)
 	if err != nil {
 		return fmt.Errorf("failed to download: %w", err)
 	}
@@ -123,7 +184,7 @@ func selfUpdate() error {
 
 	// Verify checksum
 	fmt.Println("Verifying checksum...")
-	checksumResp, err := http.Get(checksumURL)
+	checksumResp, err := updateGet(ctx, http.DefaultClient, checksumURL)
 	if err != nil {
 		return fmt.Errorf("failed to download checksum file: %w", err)
 	}
@@ -223,8 +284,8 @@ func selfUpdate() error {
 	return nil
 }
 
-func fetchLatestReleaseTag() (string, error) {
-	resp, err := http.Get(fmt.Sprintf(latestURL, owner, repo))
+func fetchLatestReleaseTag(ctx context.Context) (string, error) {
+	resp, err := updateGet(ctx, http.DefaultClient, fmt.Sprintf(latestURL, owner, repo))
 	if err != nil {
 		return "", fmt.Errorf("failed to check for updates: %w", err)
 	}
@@ -232,7 +293,7 @@ func fetchLatestReleaseTag() (string, error) {
 
 	if resp.StatusCode != http.StatusOK {
 		if shouldUseLatestReleaseRedirectFallback(resp.StatusCode) {
-			tag, fallbackErr := fetchLatestReleaseTagFromRedirect()
+			tag, fallbackErr := fetchLatestReleaseTagFromRedirect(ctx)
 			if fallbackErr == nil {
 				return tag, nil
 			}
@@ -265,14 +326,14 @@ func shouldUseLatestReleaseRedirectFallback(statusCode int) bool {
 	return statusCode == http.StatusForbidden || (statusCode >= http.StatusInternalServerError && statusCode < 600)
 }
 
-func fetchLatestReleaseTagFromRedirect() (string, error) {
+func fetchLatestReleaseTagFromRedirect(ctx context.Context) (string, error) {
 	client := &http.Client{
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
 	}
 
-	resp, err := client.Get(fmt.Sprintf(latestWebURL, owner, repo))
+	resp, err := updateGet(ctx, client, fmt.Sprintf(latestWebURL, owner, repo))
 	if err != nil {
 		return "", err
 	}

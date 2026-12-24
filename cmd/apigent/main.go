@@ -6,14 +6,16 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/signal"
+	"slices"
 	"strings"
-	"syscall"
+	"time"
 
 	"github.com/bsreeram08/apigent/internal/cli/commands"
 	"github.com/bsreeram08/apigent/internal/client"
+	"github.com/bsreeram08/apigent/internal/config"
 	"github.com/bsreeram08/apigent/internal/cookies"
 	"github.com/bsreeram08/apigent/internal/env"
+	"github.com/bsreeram08/apigent/internal/interrupt"
 	"github.com/bsreeram08/apigent/internal/plugins"
 	"github.com/bsreeram08/apigent/internal/plugins/builtins"
 	"github.com/bsreeram08/apigent/internal/project"
@@ -98,6 +100,8 @@ func run() error {
 		runnerOpts = append(runnerOpts, runner.WithCookieJar(jar))
 	}
 
+	runnerOpts = append(runnerOpts, runner.WithDefaultTimeout(requestTimeout(os.Args)))
+
 	envStorage := env.NewEnvStorageWithPath(baseDB.Path())
 	if proj != nil {
 		envStorage = env.NewEnvStorageWithPathAndProject(baseDB.Path(), proj)
@@ -121,10 +125,36 @@ func run() error {
 	}
 
 	// Set up signal handling for graceful shutdown
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	ctx, stop := interrupt.NotifyContext(context.Background())
 	defer stop()
 
 	return app.Run(ctx, args)
+}
+
+// requestTimeout returns the config file's default request timeout. It is the
+// only setting of the file in use. A config that can't be used never stops a
+// command: commands that send requests warn, and the built-in default applies.
+func requestTimeout(args []string) time.Duration {
+	timeout, err := config.NewLoader().RequestTimeout()
+	if err != nil {
+		if sendsRequests(args) {
+			fmt.Fprintf(os.Stderr, "warning: %v; using the default request timeout of 30s\n", err)
+		}
+		return 0
+	}
+	return timeout
+}
+
+// sendsRequests reports whether args name a command that sends saved
+// requests.
+func sendsRequests(args []string) bool {
+	switch firstCommand(args) {
+	case "run", "r", "execute", "compare", "shell", "sh", "repl", "mcp":
+		return true
+	case "collection", "collections", "col", "c", "flow":
+		return slices.Contains(args, "run") || slices.Contains(args, "r")
+	}
+	return false
 }
 
 // newApp builds the apigent command tree.
@@ -179,7 +209,7 @@ The old command name gurl, and agentgurl, still work.`,
 			commands.CollectionCommand(db, envStorage, runnerOpts...),
 			commands.SequenceCommand(db),
 			commands.UpdateCommand(),
-			commands.ShellCommand(db, envStorage),
+			commands.ShellCommand(db, envStorage, runnerOpts...),
 			commands.CodegenCommand(db),
 			graphql.GraphQLCommand(db),
 			grpc.GRPCCommand(db),

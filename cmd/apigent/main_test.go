@@ -3,16 +3,12 @@ package main
 import (
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
 
 func TestRunSupportsShellCompletion(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("APIGENT_DB_PATH", filepath.Join(t.TempDir(), "apigent.db"))
-	t.Setenv("APIGENT_COOKIE_DB_PATH", filepath.Join(t.TempDir(), "apigent-cookies.db"))
-	t.Setenv("APIGENT_PLUGIN_DIR", t.TempDir())
+	setupMainTest(t)
 
 	for _, shell := range []string{"bash", "zsh", "fish"} {
 		t.Run(shell, func(t *testing.T) {

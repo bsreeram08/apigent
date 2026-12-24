@@ -551,6 +551,17 @@ func NewAppWithVersion(db storage.DB, envStore env.Store, config *types.Config, 
 	}
 }
 
+// newRunner returns a runner with the config's default request timeout. A
+// timeout that is unset or can't be used leaves the built-in default.
+func (m *App) newRunner() *runner.Runner {
+	if m.config != nil {
+		if d, err := types.ParseTimeout(m.config.General.Timeout); err == nil {
+			return runner.NewRunner(m.db, nil, runner.WithDefaultTimeout(d))
+		}
+	}
+	return runner.NewRunner(m.db, nil)
+}
+
 func newAppEnvSwitcher(envStore env.Store) (*EnvSwitcher, string) {
 	if envStore == nil {
 		return nil, ""
@@ -679,7 +690,7 @@ func (m *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.runnerModal.IsRunning() {
 				col := m.runnerModal.GetSelectedCollection()
 				if col != "" && m.runnerModal.total == 0 {
-					r := runner.NewRunner(m.db, nil)
+					r := m.newRunner()
 					m.runnerModal.StartRun(col, m.db, r)
 				}
 			}
@@ -849,7 +860,7 @@ func (m *App) sendActiveRequest(scopes resolve.Scopes) tea.Cmd {
 		return nil
 	}
 
-	return tab.Builder.sendRequestWithScopes(scopes)
+	return tab.Builder.sendRequestWithScopes(scopes, m.newRunner())
 }
 
 // SetQuickMode enables a minimal execution mode that skips modal variable prompting.
