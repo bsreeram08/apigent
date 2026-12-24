@@ -24,14 +24,16 @@ import (
 // process serves on 127.0.0.1, the user types the values there, and they
 // come straight back here. It returns the values, or a refusal for the tool
 // result when they could not be had. The values never pass through the
-// client, so the model never sees them.
-func (s *mcpServer) elicit(ctx context.Context, req *types.SavedRequest, names []string) (map[string]string, string) {
+// client, so the model never sees them. canAsk is false when the client
+// cannot do URL elicitation. Several calls may ask at the same time: each has
+// its own page and its own request to the client.
+func (s *mcpServer) elicit(ctx context.Context, req *types.SavedRequest, names []string, canAsk bool) (map[string]string, string) {
 	list := strings.Join(names, ", ")
 	terminal := fmt.Sprintf("%s run %q", brand.Name, req.Name)
 	if s.envName != "" {
 		terminal += " --env " + s.envName
 	}
-	if !s.urlElicitation {
+	if !canAsk {
 		return nil, fmt.Sprintf("%q needs %s, which %s asks the user for directly and never takes from tool arguments. "+
 			"This MCP client does not support URL elicitation (MCP %s), so it cannot ask. "+
 			"Ask the user to run it in a terminal instead: %s", req.Name, list, brand.Name, mcpURLElicitationVersion, terminal)
@@ -199,5 +201,7 @@ func startSecretForm(request string, names []string) (*secretForm, error) {
 func (f *secretForm) close() {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	_ = f.server.Shutdown(ctx)
+	if f.server.Shutdown(ctx) != nil {
+		_ = f.server.Close() // drop connections that are still open
+	}
 }
