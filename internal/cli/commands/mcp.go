@@ -48,8 +48,9 @@ import (
 //
 // Tool calls run in the background, so a slow one never delays other
 // messages: calls that only read run up to maxConcurrentReads at a time, all
-// others one at a time in the order they arrived. The client can cancel any
-// of them.
+// others one at a time in the order they arrived. A call that asks the user
+// for values joins its queue once it has them. The client can cancel any of
+// them.
 
 // mcpProtocolVersions are the MCP revisions this server speaks, newest first.
 var mcpProtocolVersions = []string{"2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"}
