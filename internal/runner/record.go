@@ -30,7 +30,9 @@ type Attempt struct {
 	Vars   map[string]resolve.Var
 	Scopes resolve.Scopes
 	// Updates are variables extracted or set by scripts during the attempt.
-	Updates      map[string]string
+	Updates map[string]string
+	// Conceal are more values to mask (see SingleRequestExecution.Conceal).
+	Conceal      []string
 	Error        string
 	FailurePhase string
 	Assertions   []assertions.Result
@@ -119,7 +121,7 @@ func (a Attempt) Record() *types.ExecutionHistory {
 
 // secrets are the values masked in a's record.
 func (a Attempt) secrets() []string {
-	return append(redact.ScopeSecrets(a.Scopes, a.Updates), redact.SavedRequestSecrets(a.Saved)...)
+	return append(append(redact.ScopeSecrets(a.Scopes, a.Updates), redact.SavedRequestSecrets(a.Saved)...), a.Conceal...)
 }
 
 // perRunValues are the values of a's ask variables, of the CLI values
@@ -127,9 +129,9 @@ func (a Attempt) secrets() []string {
 // runtime values marked secret (taken from a redacted field by an earlier
 // flow step), both as the request was resolved and as they stand after the
 // attempt: an extraction or script may have overwritten one after the
-// original was sent.
+// original was sent. Concealed values are treated the same.
 func (a Attempt) perRunValues() []string {
-	var values []string
+	values := append([]string(nil), a.Conceal...)
 	for _, vars := range []map[string]resolve.Var{a.Vars, resolve.Vars(a.Scopes)} {
 		for key, v := range vars {
 			if (a.Scopes.Ask[key] || (v.Origin == resolve.OriginCLI && a.Scopes.CLISecrets[key]) || a.Scopes.Runtime[key].Secret) && v.Value != "" {
@@ -165,7 +167,7 @@ func (e *SingleRequestExecution) Secrets() []string {
 	}
 	// Vars: the per-run values as sent, too, not only as they stand after
 	// an extraction replaced one.
-	a := Attempt{Saved: e.saved, Scopes: e.scopes, Updates: updates, Response: e.Response, Vars: e.vars}
+	a := Attempt{Saved: e.saved, Scopes: e.scopes, Updates: updates, Response: e.Response, Vars: e.vars, Conceal: e.conceal}
 	return append(append(a.secrets(), a.responseValues()...), a.perRunValues()...)
 }
 
@@ -182,6 +184,17 @@ func AssertionRecords(results []assertions.Result) []types.AssertionRecord {
 	return records
 }
 
+// Conceal makes the execution record and Secrets of e also mask values and
+// the response values that rules (see redact.Response) select. With dropBody
+// the record leaves the response body out.
+func (e *SingleRequestExecution) Conceal(rules, values []string, dropBody bool) {
+	saved := *e.saved
+	saved.RedactResponse = append(slices.Clone(saved.RedactResponse), rules...)
+	saved.NoRecordBody = saved.NoRecordBody || dropBody
+	e.saved = &saved
+	e.conceal = append(e.conceal, values...)
+}
+
 // Record returns the execution record of e, or nil when nothing was
 // attempted: dry runs and skipped requests.
 func (e *SingleRequestExecution) Record(envName string) *types.ExecutionHistory {
@@ -196,6 +209,7 @@ func (e *SingleRequestExecution) Record(envName string) *types.ExecutionHistory 
 		Vars:         e.vars,
 		Scopes:       e.scopes,
 		Updates:      e.Result.DirtyVars,
+		Conceal:      e.conceal,
 		Error:        e.Result.Error,
 		FailurePhase: e.Result.FailurePhase,
 		Assertions:   e.Result.AssertionResults,

@@ -43,6 +43,10 @@ Resolving a saved request and showing the result without sending it.
 **Persist**:
 Writing variables extracted from a response, or set by a script, back to their variable origin.
 
+**Seal**:
+Writing a run's extracted variables (and `--seal-var` values) as `credentials.json` into a new AES-256 zip after a 2xx response, instead of printing or storing them. The generated password is shown once.
+_Avoid_: export, archive
+
 **Flow**:
 A YAML file of ordered steps, each running a saved request by name with its own vars, that can use values from earlier steps' responses. It stops at the first failed step.
 _Avoid_: workflow, scenario, pipeline

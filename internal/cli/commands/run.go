@@ -67,11 +67,11 @@ func RunCommand(db storage.DB, envStorage env.Store, runnerOpts ...runner.Option
 			&cli.StringFlag{
 				Name:    "output",
 				Aliases: []string{"o"},
-				Usage:   "Output file path (use - for stdout)",
+				Usage:   "Output file (- for stdout)",
 			},
 			&cli.BoolFlag{
 				Name:  "force",
-				Usage: "Force overwrite existing file",
+				Usage: "Overwrite existing file",
 			},
 			&cli.StringFlag{
 				Name:  "timeout",
@@ -88,7 +88,7 @@ func RunCommand(db storage.DB, envStorage env.Store, runnerOpts ...runner.Option
 			},
 			&cli.BoolFlag{
 				Name:  "dry-run",
-				Usage: "Preview request execution without sending it",
+				Usage: "Preview; send nothing",
 			},
 			&cli.StringSliceFlag{
 				Name:    "assert",
@@ -116,6 +116,8 @@ func RunCommand(db storage.DB, envStorage env.Store, runnerOpts ...runner.Option
 			confirmEnvFlagDef(),
 			repeatFlagDefs()[0],
 			repeatFlagDefs()[1],
+			sealFlagDefs()[0],
+			sealFlagDefs()[1],
 			&cli.BoolFlag{
 				// Used by `apigent mcp` to pass values the user typed in an
 				// elicitation without putting them on the command line.
@@ -130,6 +132,10 @@ func RunCommand(db storage.DB, envStorage env.Store, runnerOpts ...runner.Option
 				return cli.Exit("--output is not allowed in agent mode", 2)
 			}
 			if err := checkTimeoutFlag(c); err != nil {
+				return err
+			}
+			seal, err := sealerOf(c)
+			if err != nil {
 				return err
 			}
 			args := c.Args()
@@ -219,7 +225,7 @@ func RunCommand(db storage.DB, envStorage env.Store, runnerOpts ...runner.Option
 				return executeChain(ctx, db, envStorage, name, runEnv, in, c, persistEnvName, runnerOpts)
 			}
 
-			return executeSingleRequest(ctx, db, envStorage, name, runEnv, in, c, persistEnvName, runnerOpts)
+			return executeSingleRequest(ctx, db, envStorage, name, runEnv, in, c, persistEnvName, seal, runnerOpts)
 		}),
 	}
 }
@@ -408,7 +414,7 @@ func executeChain(ctx context.Context, db storage.DB, envStorage env.Store, name
 	return finish(fmt.Errorf("max iterations (%d) reached", maxChainIterations))
 }
 
-func executeSingleRequest(ctx context.Context, db storage.DB, envStorage env.Store, name string, runEnv *env.Environment, in *runInput, c *cli.Command, persistEnvName string, runnerOpts []runner.Option) error {
+func executeSingleRequest(ctx context.Context, db storage.DB, envStorage env.Store, name string, runEnv *env.Environment, in *runInput, c *cli.Command, persistEnvName string, seal *sealer, runnerOpts []runner.Option) error {
 	req, err := db.GetRequestByName(name)
 	if err != nil {
 		return fmt.Errorf("request not found: %s", name)
@@ -424,6 +430,15 @@ func executeSingleRequest(ctx context.Context, db storage.DB, envStorage env.Sto
 	if err := in.check(c, req); err != nil {
 		return err
 	}
+	if seal != nil {
+		// Checked now: a usage error after the request would lose the values.
+		if _, err := assertions.NewCLIParser().ParseSlice(c.StringSlice("assert")); err != nil {
+			return fmt.Errorf("failed to parse assertions: %w", err)
+		}
+		if err := seal.prepare(req); err != nil {
+			return err
+		}
+	}
 	scopes := in.scopes(db, runEnv, req.Collection)
 	if err := in.fill(ctx, runner.NewRunner(db, envStorage), req, scopes); err != nil {
 		return err
@@ -436,6 +451,16 @@ func executeSingleRequest(ctx context.Context, db storage.DB, envStorage env.Sto
 			return markReported(err)
 		}
 		return err
+	}
+	var sealErr error
+	if seal != nil {
+		// Before anything below can fail: the password and values are only
+		// shown here, or in the JSON object.
+		seal.run(execution)
+		sealErr = seal.err
+		if !jsonOut {
+			seal.print(os.Stderr)
+		}
 	}
 	// The failure notice is printed last, after the response body. JSON
 	// output carries the record id instead.
@@ -457,16 +482,23 @@ func executeSingleRequest(ctx context.Context, db storage.DB, envStorage env.Sto
 				fmt.Fprintf(os.Stderr, "Run aborted after persisting %d variables.\n", len(execution.Result.DirtyVars))
 			}
 		}
-	} else if !jsonOut {
+	} else if !jsonOut && seal == nil {
 		warnUnpersisted(os.Stderr, execution.Result.DirtyVars)
 	}
 	// emit writes out, with only the picked values when --pick is set; a
 	// --pick expression that does not fit the response is kept in pickErr.
 	var pickErr error
 	emit := func(out runOutput) error {
+		if seal != nil {
+			out = seal.apply(out, execution.Response)
+		}
 		out, pickErr = pick.apply(out)
 		out.Persisted = persistedOutputOf(persisted)
-		return writeJSONLine(os.Stdout, out)
+		err := writeJSONLine(os.Stdout, out)
+		if err != nil && seal != nil {
+			seal.print(os.Stderr)
+		}
+		return err
 	}
 	if execution.Result.Error != "" {
 		rec := execution.Record(envName(runEnv))
@@ -476,21 +508,31 @@ func executeSingleRequest(ctx context.Context, db storage.DB, envStorage env.Sto
 				return err
 			}
 		}
-		return reported(fmt.Errorf("%s", rec.Error)) // redacted copy of Result.Error
+		return reported(mergeAssertionErrors(fmt.Errorf("%s", rec.Error), sealErr)) // redacted copy of Result.Error
 	}
 	var assertionErr error
 	if execution.Result.FailurePhase == runner.FailurePhaseAssertion {
 		assertionErr = fmt.Errorf("assertion failed: %s", runnerAssertionFailureMessage(execution.Result))
+		if seal != nil {
+			assertionErr = fmt.Errorf("%s", redact.Replace(assertionErr.Error(), execution.Secrets()))
+		}
 	}
 	if execution.Result.Skipped || execution.Request == nil || execution.Response == nil {
 		if jsonOut && execution.Result.Skipped {
-			return emit(skippedOutput(execution, envName(runEnv)))
+			if err := emit(skippedOutput(execution, envName(runEnv))); err != nil {
+				return err
+			}
+			return reported(sealErr)
 		}
-		return nil
+		return sealErr
 	}
 	clientReq := *execution.Request
 	resp := *execution.Response
 	rec := execution.Record(envName(runEnv))
+	if seal != nil {
+		resp = seal.maskResponse(resp)
+		clientReq.URL = rec.URL
+	}
 
 	// Evaluate assertions if provided
 	if assertFlags := c.StringSlice("assert"); len(assertFlags) > 0 {
@@ -515,9 +557,15 @@ func executeSingleRequest(ctx context.Context, db storage.DB, envStorage env.Sto
 	}
 
 	if err := db.SaveHistory(rec); err != nil {
-		return fmt.Errorf("failed to save history: %w", err)
+		if seal == nil {
+			return fmt.Errorf("failed to save history: %w", err)
+		}
+		// The JSON object below may hold the only copy of the password.
+		fmt.Fprintf(os.Stderr, "warning: failed to save execution record: %v\n", err)
+	} else {
+		failed = rec
 	}
-	failed = rec
+	assertionErr = mergeAssertionErrors(assertionErr, sealErr)
 
 	if outputPath := c.String("output"); outputPath != "" {
 		if !c.Bool("force") {
