@@ -35,7 +35,7 @@ func repeatFlagDefs() []cli.Flag {
 	return []cli.Flag{
 		&cli.IntFlag{
 			Name:  repeatFlag,
-			Usage: fmt.Sprintf("Send N times (max %d); print one summary, exit 1 if any run failed", maxRepeat),
+			Usage: fmt.Sprintf("Send N times (max %d); one summary, exit 1 if any failed", maxRepeat),
 		},
 		&cli.IntFlag{
 			Name:  concurrencyFlag,

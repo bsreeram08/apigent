@@ -50,6 +50,8 @@ type runOutput struct {
 	// Extracts are the planned extractions; dry runs only.
 	Extracts  []types.Extract  `json:"extracts,omitempty"`
 	Persisted *persistedOutput `json:"persisted,omitempty"`
+	// Sealed is the outcome of --seal.
+	Sealed *sealedOutput `json:"sealed,omitempty"`
 }
 
 // problemOutput is one resolution problem. Message never holds a value.

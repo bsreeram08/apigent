@@ -113,6 +113,8 @@ type SingleRequestExecution struct {
 	attempted *client.Request
 	vars      map[string]resolve.Var
 	scopes    resolve.Scopes
+	// conceal are more values to mask in the record (see Conceal).
+	conceal []string
 }
 
 const (

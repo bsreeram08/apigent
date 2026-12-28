@@ -12,7 +12,7 @@ type docSection struct {
 
 var docSections = []docSection{
 	{"agent_mode", "Agent mode", `--agent (any position), APIGENT_AGENT=1, or a symlink named agentapigent (ln -s "$(command -v apigent)" ~/.local/bin/agentapigent).
-= --json wherever supported + --no-input + --reveal/paste/clipboard refused + secrets masked in bodies, headers and errors too. Errors: {"ok":false,"error":"..."} on stdout (and stderr).
+= --json wherever supported + --no-input + --reveal/--seal/paste/clipboard refused + secrets masked in bodies, headers and errors too. Errors: {"ok":false,"error":"..."} on stdout (and stderr).
 --no-input (APIGENT_NO_INPUT=1; implied by --json): never prompt.`},
 	{"placeholders", "Placeholders", `{{name}} in URL, headers, body and auth params, filled at send time.
 Typed: {{n:num}} {{b:bool}} {{s:raw}}; quoted "{{n:num}}" in a JSON body drops the quotes.
@@ -24,7 +24,7 @@ Unfilled: run on a terminal asks (hidden if ask/secret/*token*-like); --no-input
 	{"redact", "Kept out of history", `--redact jsonpath:$.a.b ([n] [*] .*) or header:NAME; --no-record-body: masked in records (history, diag, timeline, diff), printed once (masked in agent mode). history delete <id> | clear <request>.`},
 	{"project", "Projects", `init creates .apigent/: environments and collections (with their requests). Requests without --collection, history, cookies: global library; lists show both. --project-dir without .apigent/ is an error.`},
 	{"scopes", "Scope precedence", `Lowest first: environment < collection < data row (--data) < CLI (--var) < runtime (extracted or script-set earlier in the run). Collection values may use env keys.`},
-	{"extract", "Extract", `--extract VAR=METHOD:EXPR (repeatable): jsonpath:$.items[0].id | jq:$.id (alias) | header:X-Request-Id | regex:id=(\d+) (first group). Test: apigent extract RULE --file resp.json`},
+	{"extract", "Extract", `--extract VAR=METHOD:EXPR (repeatable): jsonpath:$.items[0].id | jq:$.id (alias) | header:X-Request-Id | regex:id=(\d+) (first group).`},
 	{"persist", "--persist", `Writes extracted/script variables to their origin: env values to the env (--env or active), others to the request's collection, else the env. Locked collection = error. Without it they are dropped.`},
 	{"run_json", "run --json", `stdout = one object per execution; NDJSON for --chain steps and --data rows (persisted on the last line). Empty fields omitted:
 {"id","short_id","request","collection","environment","row","ok","skipped","skip_reason","method","url","status","status_text","duration_ms","size_bytes","response_headers":{},"body":<JSON or string>,"error","failure_phase","problems":[{"kind","variable","location","message"}],"assertions":[{"name","passed","message"}],"extracted":{},"persisted":{"environment","variables","collections":[{"name","variables"}]}}
@@ -32,8 +32,8 @@ ok = no error, no failed assertion, 2xx. Masked like execution records; body as 
 kinds: missing leftover_placeholder bad_type unknown_dynamic auth. phases: request_build http extraction assertion status pre_request_script post_response_script run_if next_request.
 --dry-run --json: {"dry_run":true,"ok","method","url","headers":[{"key","value"}],"body","extracts","problems"}; nothing sent or recorded.`},
 	{"exit_codes", "Exit codes", `0 ok (non-2xx too, unless --fail). 1 error: not found, problems, transport, script, extraction, assertion, non-2xx with --fail. 2 usage: missing argument with --no-input, conflicting flags, --reveal in agent mode. exec: the command's code.`},
-	{"exec", "apigent exec", `apigent exec --env NAME [--var K=V] -- <cmd> runs cmd with the env's variables in its environment; apigent never prints them.`},
-	{"diag", "apigent diag", `Every run is recorded (failures too, not dry runs). apigent diag <id>: request as sent, variable origins, response, assertions, changes since last success.`},
+	{"exec", "apigent exec", `apigent exec --env NAME [--var K=V] -- <cmd> runs cmd with the env's variables set, never printed.`},
+	{"diag", "apigent diag", `Every run is recorded, except dry runs. apigent diag <id>: request as sent, variable origins, response, assertions, changes since last success.`},
 	{"mcp", "apigent mcp", `MCP server on stdio; one tool per saved request (--collection narrows). Env fixed at start (--env, else active). Tool args = placeholders the env and collection leave undefined; others are refused. Ask/secret-like placeholders: the user types them on a 127.0.0.1 page (URL elicitation), else refused. A call = run --agent; result = the run --json object, isError = !ok.`},
 	{"legacy", "Formerly gurl", `gurl, agentgurl, GURL_* variables, gurl data/config directories and .gurl/ projects still work when the apigent ones are absent. apigent migrate [--dry-run] moves them.`},
 }

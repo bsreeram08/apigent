@@ -1,5 +1,11 @@
 # Changelog
 
+## [v0.9.13] - 2026-12-28
+
+### Added
+
+- `run --seal FILE` writes the request's extracted variables to a new AES-256 encrypted zip (`credentials.json`, mode 0600) on a 2xx response and shows the generated password once. `--seal-var KEY=VALUE` adds more values. The sealed values are masked in the output and in history; if they cannot be sealed after a 2xx response, they are shown once instead. The file must not exist yet, which is checked before anything is sent. Refused in agent mode.
+
 ## [v0.9.12] - 2026-12-24
 
 ### Changed

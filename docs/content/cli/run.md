@@ -58,6 +58,8 @@ A request stops after the first of these that is set: `--timeout`, the timeout s
 | `--pick` | | none | Print only this part of the response: `$.json.path` or `header:NAME` (repeatable). With `--json`, the object has `picked` instead of `body`. |
 | `--repeat` | | none | Send the request this many times (at most 10000) and print one summary |
 | `--concurrency` | | `1` | Requests in flight with `--repeat` (at most 50) |
+| `--seal` | | none | On a 2xx response, write the extracted variables to this new AES-256 zip instead of showing them. See [Seal credentials](#seal-credentials-in-an-encrypted-zip). Refused in agent mode. |
+| `--seal-var` | | none | Also seal this `KEY=VALUE` (repeatable). Needs `--seal`. |
 | `--confirm-env` | | none | Name of the [protected environment]({{< relref "/cli/env#protect" >}}), to send writes without being asked |
 
 `--persist` and `--dry-run` cannot be used together (exit code 2).
@@ -141,6 +143,7 @@ id short_id request collection environment row ok skipped skip_reason method url
 status status_text duration_ms size_bytes response_headers body error failure_phase
 problems[{kind,variable,location,message}] assertions[{name,passed,message}]
 extracted persisted{environment,variables,collections[{name,variables}]}
+sealed{file,variables,password,error,values}
 ```
 
 - `ok` is true when there was no error, no failed assertion and the status was 2xx.
@@ -204,13 +207,47 @@ Without `--persist`, extracted and script-set variables are dropped at the end o
 
 `--persist` refuses to write a value that contains `{{` (for example `refusing to persist "tpl": value contains "{{"`), and returns an error for a locked collection instead of overwriting it.
 
+### Seal credentials in an encrypted zip
+
+For a request that returns credentials you have to hand to someone, `--seal` puts them in an encrypted file without showing them:
+
+```bash
+apigent save "create service account" -X POST '{{BASE_URL}}/service-accounts' \
+  --extract user=jsonpath:$.data.user --extract password=jsonpath:$.data.password
+
+apigent run "create service account" --env staging --seal sa-1.zip --seal-var ENV=staging
+```
+
+```text
+Sealed ENV, password, user in sa-1.zip
+Zip password (shown once): <generated password>
+```
+
+The zip holds one file, `credentials.json`, with the variables the request [extracts]({{< relref "/cli/extract" >}}) and the `--seal-var` values. It is encrypted with AES-256 and has mode 0600. The plaintext is never written to disk.
+
+- The password is generated, printed once and stored nowhere. It goes to stderr, or into the `sealed` object with `--json`. Send it separately from the file.
+- The sealed values are masked in the output and in history. A value shorter than 4 characters is masked where it was extracted, but not where the response repeats it. `--seal-var` refuses a value that short.
+- Before anything is sent, `run` checks that the file does not exist, that it can be created, and that there is something to seal.
+- If the response is not 2xx, or a script skips the request, nothing is sealed and the exit code is 1.
+- If sealing fails after a 2xx response, for example because an extracted value is missing, no file is written, the values are shown once so they aren't lost, and the exit code is 1. When a value is missing, the response body is not recorded either.
+- A failed assertion on a 2xx response still seals the values, then exits 1.
+- `--seal` can't be combined with `--output`, `--persist`, `--chain`, `--data`, `--repeat` or `--dry-run`.
+
+`--seal-var` values are visible in your shell history and process list, like those of `--var`.
+
+To open the file, use a tool that supports AES zips, such as 7-Zip or `bsdtar`. The classic `unzip` does not. The file name and size are visible without the password.
+
+```bash
+7zz x sa-1.zip    # asks for the password
+```
+
 ## Exit codes
 
 | Code | Meaning |
 |------|---------|
 | 0 | Success. A non-2xx response is still 0 unless `--fail` is passed. |
-| 1 | Request or environment not found, resolution problems, transport error, script or extraction error, failed assertion, non-2xx with `--fail`, dry run with problems |
-| 2 | Usage: missing request name with `--no-input`, conflicting flags (`--persist --dry-run`), `--reveal` or `--output` in agent mode |
+| 1 | Request or environment not found, resolution problems, transport error, script or extraction error, failed assertion, non-2xx with `--fail`, dry run with problems, nothing sealed with `--seal` |
+| 2 | Usage: missing request name with `--no-input`, conflicting flags (`--persist --dry-run`), `--reveal`, `--output` or `--seal` in agent mode |
 
 ## Related commands
 
