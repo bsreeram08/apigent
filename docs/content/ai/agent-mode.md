@@ -39,7 +39,7 @@ It lists every command and subcommand with arguments and flags (type, default, a
 | Prompts | `--no-input` is on: commands never prompt; they fail and name the flag or argument to pass |
 | Errors | Every error is printed on stdout as `{"ok":false,"error":"..."}` (and on stderr), usage errors included; help text is not printed on a usage error |
 | Masking | Secrets are masked in response bodies, response headers and errors too (`run`, `diag`, `diff`), and in the output of `exec` child processes |
-| Refused (exit 2) | `--reveal`, `paste`, `codegen --clipboard`, `run --output`; `apigent shell` refuses to start |
+| Refused (exit 2) | `--reveal`, `paste`, `codegen --clipboard`, `run --output`, `run --seal`; `apigent shell` refuses to start |
 
 ## No prompts: `--no-input`
 
@@ -70,7 +70,7 @@ stdout carries one JSON object per execution and nothing else (NDJSON for `--cha
 |------|---------|
 | 0 | Success. A non-2xx response is still 0 unless `--fail` is passed (`ok` is false in the JSON). |
 | 1 | Error: request or environment not found, resolution problems, transport error, script or extraction error, failed assertion, non-2xx with `--fail`, dry run with problems |
-| 2 | Usage: missing argument with `--no-input`, conflicting flags (`--persist --dry-run`), `--reveal` / `--output` / `paste` / `codegen --clipboard` in agent mode, `shell` with `--no-input` |
+| 2 | Usage: missing argument with `--no-input`, conflicting flags (`--persist --dry-run`), `--reveal` / `--output` / `--seal` / `paste` / `codegen --clipboard` in agent mode, `shell` with `--no-input` |
 | other | `apigent exec` exits with the child command's code |
 
 ## Strict masking

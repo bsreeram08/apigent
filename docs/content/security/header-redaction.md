@@ -36,6 +36,7 @@ Values that still contain a `{{placeholder}}` only name a variable and stay visi
 | `apigent run --dry-run` | yes | auth is never applied in a dry run |
 | `apigent run --json` | URL, request headers, response headers, errors | body shown as received, except in agent mode |
 | `apigent run` (plain) | errors | the body is your API's response, printed as received |
+| `apigent run --seal` | sealed values, in the output, the body and records | [shown once]({{< relref "/cli/run#seal-credentials-in-an-encrypted-zip" >}}) only when they cannot be sealed after a 2xx response |
 | Execution records (`history`, `diag`, `diff`, `timeline`) | yes, before saving | response bodies stored as received |
 | [Agent mode]({{< relref "/ai/agent-mode" >}}) | everything above, plus response bodies, response headers, errors and `apigent exec` child output | `--reveal` refused |
 

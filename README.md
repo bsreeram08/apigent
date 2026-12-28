@@ -162,10 +162,29 @@ apigent run "create service account" --var MERCHANT_ID=m-42
 - `--ask NAME` (or `{{NAME:ask}}` in the request) asks for the value on every run, without echo. It is never read from or written to an environment or collection, and it is masked in execution records.
 - On a terminal, `run` asks for any placeholder nothing fills, hidden when the variable is secret or its name looks like one (`*token*`, `*key*`, `*password*`). With `--no-input`, `--json`, `--agent` or a pipe it fails as before.
 - `--redact jsonpath:$.data.password` (also `[n]`, `[*]`, `.*`) or `--redact header:Set-Cookie` masks a response value in history, `diag`, `timeline` and `diff`; it is printed once on stdout (masked in agent mode). `--no-record-body` keeps the whole response body out of records. `edit` has `--remove-ask`, `--remove-redact` and `--record-body`.
+- `apigent run "create service account" --seal sa.zip --seal-var ENV=staging` hands the credentials over without printing them (see [Sealing credentials](#sealing-credentials)).
 - `apigent collection redact payments 'jsonpath:$.data.token' header:Set-Cookie` applies the same rules to every request in a collection, including requests added later. Without rules it lists them; `--remove RULE` takes one away (refused in agent mode).
 - `apigent history delete <id>` and `apigent history clear <request> --yes` remove records.
 - In agent mode `--var` cannot set an ask variable. In `apigent mcp`, ask variables and placeholders named like secrets (ending in token, key, secret or password, such as `API_KEY` or `adminToken`) are not tool arguments: the server asks the user on a one-time page on `127.0.0.1` through MCP URL elicitation (protocol 2025-11-25), so the value never reaches the model. A client without URL elicitation gets a refusal that names the terminal command instead.
 - `{{$jwt(TOKEN).sub}}` fills in a claim of the JWT in `TOKEN` (the signature is not checked).
+
+### Sealing credentials
+
+```bash
+apigent edit "create service account" --extract user=jsonpath:$.data.user --extract password=jsonpath:$.data.password
+apigent run "create service account" --var MERCHANT_ID=m-42 --seal sa-1.zip --seal-var ENV=staging
+# Sealed ENV, password, user in sa-1.zip
+# Zip password (shown once): ...
+```
+
+- On a 2xx response, the extracted variables and the `--seal-var` values go into `credentials.json` inside a new AES-256 zip with mode 0600. The plaintext is never written to disk. The password goes to stderr, or into the `sealed` object with `--json`.
+- The sealed values are masked in the output and in history. A value shorter than 4 characters is masked where it was extracted, but not where the response repeats it; `--seal-var` refuses one that short.
+- The file must not exist and its directory must be writable; both are checked before anything is sent.
+- On any other status nothing is sealed, and the exit code is 1.
+- If sealing fails after a 2xx response, for example because an extracted value is missing, no file is left, the values are shown once and the exit code is 1.
+- Open the zip with 7-Zip, `bsdtar` or another tool that supports AES. The classic `unzip` does not. File name and size are visible without the password.
+- `--seal-var` values are visible in your shell history and process list, like those of `--var`.
+- `--seal` can't be combined with `--output`, `--persist`, `--chain`, `--data`, `--repeat` or `--dry-run`, and agent mode refuses it.
 
 ### Placeholders
 
